@@ -26,6 +26,7 @@ export function ChartCard<T extends string>({
   table,
   className,
   legend,
+  actions,
 }: {
   id: string;
   title: string;
@@ -41,6 +42,8 @@ export function ChartCard<T extends string>({
   table?: () => ReactNode;
   className?: string;
   legend?: ReactNode;
+  /** Başlık satırında grafik türü seçicinin solunda gösterilen ek kontroller (ör. dönem seçici). */
+  actions?: ReactNode;
 }) {
   // Seçim URL'de (paylaşılabilir) ve kullanıcı tercihi olarak saklanır.
   const fallback = (readPref(`chart:${id}`) as T | null) ?? defaultType ?? ("" as T);
@@ -64,7 +67,8 @@ export function ChartCard<T extends string>({
           <h3 className="font-semibold">{title}</h3>
           {subtitle && <p className="text-[12px] text-muted">{subtitle}</p>}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          {actions}
           {types && types.length > 1 && !showTable && (
             <Segmented
               size="sm"
@@ -92,8 +96,8 @@ export function ChartCard<T extends string>({
           </IconButton>
         </div>
       </div>
-      {legend && !showTable && <div className="px-4 pt-2">{legend}</div>}
-      <div className={cn("relative flex-1 px-2 pt-2 pb-3 transition-opacity", loading && "opacity-50")} aria-busy={loading}>
+      {legend && !showTable && <div className="px-4 pt-3">{legend}</div>}
+      <div className={cn("relative flex-1 px-2 pb-3 transition-opacity", legend && !showTable ? "pt-2" : "pt-4", loading && "opacity-50")} aria-busy={loading}>
         {error ? (
           <div className="p-2">
             <ErrorBox error={error} />

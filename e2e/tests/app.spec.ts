@@ -38,6 +38,10 @@ test.describe("canlı izleme", () => {
     await login(page);
     await page.getByRole("link").filter({ hasText: "Gövde Montaj 01" }).click();
     await expect(page.getByRole("heading", { name: "İstasyonlar" })).toBeVisible();
+    // Ayrı process grafiği olmadığından kart canlı değerlerin yanında, durum geçmişinin üstünde
+    const stationsTop = (await page.getByRole("heading", { name: "İstasyonlar" }).boundingBox())!.y;
+    const timelineTop = (await page.getByRole("heading", { name: "Bugünkü durum geçmişi" }).boundingBox())!.y;
+    expect(stationsTop).toBeLessThan(timelineTop);
     await page.getByRole("radio", { name: "Son 24 saat" }).click();
     await expect(page.getByText("5. istasyon").first()).toBeVisible({ timeout: 20_000 });
     const card = page.locator("div.rounded-xl", { has: page.getByRole("heading", { name: "İstasyonlar" }) });

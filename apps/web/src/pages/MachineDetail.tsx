@@ -42,6 +42,8 @@ export function MachineDetailPage() {
   // İstasyon sinyalleri tek tek grafik yerine "İstasyonlar" kartında birlikte gösterilir
   const processTags = (m.plc?.tags ?? []).filter((t) => t.role === "process" && t.station == null);
   const hasStations = (m.plc?.tags ?? []).some((t) => t.station != null);
+  // Ayrı grafiği olan process tag'i yoksa İstasyonlar kartı canlı değerlerin yanındaki boş alana yerleşir
+  const stationsBeside = hasStations && processTags.length === 0;
   const rate = ratePerMinute(live);
 
   return (
@@ -89,6 +91,7 @@ export function MachineDetailPage() {
         </Card>
 
         <div className="space-y-4 lg:col-span-2">
+          {stationsBeside && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} className="h-full" />}
           {processTags.map((t, i) => (
             <ProcessTagChart key={t.name} machineId={id} tag={t.name} unit={t.unit} colorIndex={i} liveValue={live?.tags[t.name]} liveTs={live?.tags_ts ?? null} />
           ))}
@@ -105,7 +108,7 @@ export function MachineDetailPage() {
         </ChartCard>
       </div>
 
-      {hasStations && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} />}
+      {hasStations && !stationsBeside && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} className="mt-4" />}
 
       <Card className="mt-4 p-4">
         <h3 className="mb-2 font-semibold">Son duruşlar</h3>
@@ -153,7 +156,7 @@ const STATION_PRESETS = [
 type StationPreset = (typeof STATION_PRESETS)[number]["value"];
 
 /** Seri istasyonlu makinede istasyon başına çalışma oranı (darboğaz analizi). */
-function StationsCard({ machineId, pollMs }: { machineId: number; pollMs: number }) {
+function StationsCard({ machineId, pollMs, className }: { machineId: number; pollMs: number; className?: string }) {
   const [preset, setPreset] = useState<StationPreset>("today");
   const stations = useQuery({
     queryKey: ["stations", machineId, preset],
@@ -162,24 +165,21 @@ function StationsCard({ machineId, pollMs }: { machineId: number; pollMs: number
   });
   const w = stations.data?.window;
   return (
-    <div className="mt-4">
-      <div className="mb-2 flex justify-end">
-        <Segmented size="sm" label="İstasyon analizi dönemi" value={preset} onChange={setPreset} options={[...STATION_PRESETS]} />
-      </div>
-      <ChartCard<StationsType>
-        id="m-stations"
-        title="İstasyonlar"
-        subtitle={w ? `Darboğaz analizi · ${w.label} (${dateTime(w.from)}–${time(w.to)})` : "Darboğaz analizi"}
-        types={STATIONS_TYPES}
-        defaultType="bar"
-        loading={stations.isLoading}
-        error={stations.error}
-        empty={!stations.data?.stations.some((s) => s.samples > 0)}
-        table={() => stations.data && <StationsTable data={stations.data} pollMs={pollMs} />}
-      >
-        {(t) => stations.data && <StationsChart data={stations.data} type={t} pollMs={pollMs} />}
-      </ChartCard>
-    </div>
+    <ChartCard<StationsType>
+      id="m-stations"
+      className={className}
+      actions={<Segmented size="sm" label="İstasyon analizi dönemi" value={preset} onChange={setPreset} options={[...STATION_PRESETS]} />}
+      title="İstasyonlar"
+      subtitle={w ? `Darboğaz analizi · ${w.label} (${dateTime(w.from)}–${time(w.to)})` : "Darboğaz analizi"}
+      types={STATIONS_TYPES}
+      defaultType="bar"
+      loading={stations.isLoading}
+      error={stations.error}
+      empty={!stations.data?.stations.some((s) => s.samples > 0)}
+      table={() => stations.data && <StationsTable data={stations.data} pollMs={pollMs} />}
+    >
+      {(t) => stations.data && <StationsChart data={stations.data} type={t} pollMs={pollMs} />}
+    </ChartCard>
   );
 }
 
