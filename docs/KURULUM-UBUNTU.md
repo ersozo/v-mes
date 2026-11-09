@@ -76,10 +76,12 @@ df -h /                       # artık diskin tamamı
 
 ```bash
 sudo timedatectl set-timezone Europe/Istanbul
-sudo sed -i 's/^#\?NTP=.*/NTP=ntp.fabrika.local/' /etc/systemd/timesyncd.conf   # kurumsal NTP sunucusu
+sudo sed -i 's/^#\?NTP=.*/NTP=<NTP_SUNUCUSU>/' /etc/systemd/timesyncd.conf   # adresi IT'den alın
 sudo systemctl restart systemd-timesyncd
 timedatectl                   # "System clock synchronized: yes" görülmeli
 ```
+
+`<NTP_SUNUCUSU>` yerine kurumsal NTP sunucusunun adresini yazın (IT'den alınır; çoğunlukla domain controller). `timedatectl timesync-status` çıktısında `Server: n/a` görünüyorsa adres çözülemiyor ya da UDP 123 kapalıdır.
 
 Uygulama içi tüm zamanlar UTC tutulur; saat dilimi yalnızca log okumayı kolaylaştırır. Saatin **senkron** olması ise önemlidir: HUBBOX'larla aradaki kayma arayüzde uyarı olarak görünür.
 
