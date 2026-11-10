@@ -162,7 +162,7 @@ scripts/gen-certs.sh mes.fabrika.local 10.0.0.15   # ad ve sunucu IP'si
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose run --rm db-migrate
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm db-migrate   # -f prod şart: yoksa mssql prod ayarları olmadan (1433 dışarı açık) yeniden oluşturulur
 ```
 
 Ardından arayüzden makineleri tanımlayıp Node-RED'e dağıtın.
@@ -238,7 +238,7 @@ Tüm servisler JSON-file sürücüsüyle 5 × 10 MB döndürmeli log tutar: `doc
 ```bash
 git pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose run --rm db-migrate
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm db-migrate   # -f prod şart: yoksa mssql prod ayarları olmadan (1433 dışarı açık) yeniden oluşturulur
 ```
 
 Migration'lar sıralı ve bir kez uygulanır; uygulanmış bir migration dosyası değiştirilirse araç durur.

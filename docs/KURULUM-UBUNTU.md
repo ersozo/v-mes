@@ -154,11 +154,18 @@ ssh -L 18083:127.0.0.1:18083 -L 1880:127.0.0.1:1880 <kullanıcı>@<sunucu-ip>
 
 ### 5.1 Kodu alın
 
+Depo private olduğundan erişim **HTTPS + fine-grained token** ile yapılır. Kurumsal firewall 443'te yalnızca HTTPS'e izin verir; SSH (22 ve `ssh.github.com:443`) kesilir, bu yüzden deploy key çalışmaz.
+
+GitHub'da token (`https://github.com/settings/personal-access-tokens/new`): *Only select repositories* → `ersozo/v-mes`, *Contents: Read-only*, başka izin yok, süre 1 yıl (dolunca `git pull` hata verir; yeni token'la `~/.git-credentials` güncellenir).
+
 ```bash
+git config --global credential.helper store      # token ~/.git-credentials'ta (600) saklanır
 sudo mkdir -p /opt/v-mes && sudo chown $USER: /opt/v-mes
-git clone <DEPO-ADRESİ> /opt/v-mes
+git clone https://github.com/ersozo/v-mes.git /opt/v-mes   # Username: ersozo, Password: token
 cd /opt/v-mes
 ```
+
+Token'ı adresin içine yazmayın (shell geçmişinde ve `.git/config`'te kalır).
 
 ### 5.2 Ortam dosyası
 
@@ -190,6 +197,7 @@ Kurumsal CA'dan alınan dosyaları kendi bilgisayarınızdan kopyalayın:
 scp server.crt server.key ca.crt <kullanıcı>@<sunucu-ip>:/opt/v-mes/infra/certs/
 # sunucuda
 chmod 640 /opt/v-mes/infra/certs/server.key
+sudo chgrp 1000 /opt/v-mes/infra/certs/server.key   # EMQX (uid/gid 1000) okuyabilsin; yoksa 8883 açılmaz
 ```
 
 `server.crt`'nin SAN alanı hem kullanıcıların (`mes.fabrika.local`) hem de **HUBBOX'ların bağlandığı ad/IP'yi** (`FLOW_MQTT_HOST`) içermelidir; aynı sertifika EMQX'te (8883) de kullanılır.
@@ -212,8 +220,8 @@ mkdir -p backups && sudo chown 10001:10001 backups
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose run --rm db-migrate
-docker compose ps        # tüm servisler "healthy"
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm db-migrate   # -f prod şart: yoksa mssql prod ayarları olmadan (1433 dışarı açık) yeniden oluşturulur
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps        # tüm servisler "healthy"
 ```
 
 İlk derleme internet hızına göre 5–15 dakika sürer. Tarayıcıdan `https://mes.fabrika.local` (veya IP) ile giriş yapın.

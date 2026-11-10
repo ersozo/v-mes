@@ -273,8 +273,8 @@ Bu durumda `infra/certs/ca.crt` dosyasını kullanıcıların tarayıcılarına/
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose run --rm db-migrate
-docker compose ps        # tüm servisler "healthy"
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm db-migrate   # -f prod şart: yoksa mssql prod ayarları olmadan (1433 dışarı açık) yeniden oluşturulur
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps        # tüm servisler "healthy"
 ```
 
 İlk derleme internet hızına göre 5–15 dakika sürer. Tarayıcıdan `https://mes.fabrika.local` (veya IP) ile giriş yapın.
