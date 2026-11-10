@@ -81,11 +81,21 @@ sudo systemctl restart systemd-timesyncd
 timedatectl                   # "System clock synchronized: yes" görülmeli
 ```
 
-`<NTP_SUNUCUSU>` yerine kurumsal NTP sunucusunun adresini yazın (IT'den alınır; çoğunlukla domain controller). `timedatectl timesync-status` çıktısında `Server: n/a` görünüyorsa adres çözülemiyor ya da UDP 123 kapalıdır.
+`<NTP_SUNUCUSU>` yerine kurumsal NTP sunucusunun adresini yazın (IT'den alınır; çoğunlukla domain controller). Birden fazla sunucu boşlukla ayrılır; bu fabrikada: `NTP=10.144.4.21 10.144.4.22`. `timedatectl timesync-status` çıktısında `Server: n/a` görünüyorsa adres çözülemiyor ya da UDP 123 kapalıdır.
 
 Uygulama içi tüm zamanlar UTC tutulur; saat dilimi yalnızca log okumayı kolaylaştırır. Saatin **senkron** olması ise önemlidir: HUBBOX'larla aradaki kayma arayüzde uyarı olarak görünür.
 
 ## 3. Docker Engine kurulumu
+
+Önce internet erişimini doğrulayın. Kod henüz sunucuda olmadığından script'i kendi bilgisayarınızdan kopyalayın (`scp scripts/check-internet.sh <kullanıcı>@<sunucu-ip>:~`):
+
+```bash
+sh ~/check-internet.sh | tee ~/internet-kontrol.txt
+# proxy varsa (küçük harf; curl düz HTTP'de HTTP_PROXY'yi okumaz):
+https_proxy=http://proxy.fabrika.local:8080 http_proxy=http://proxy.fabrika.local:8080 sh ~/check-internet.sh
+```
+
+Her hedef `OK` olmalı (401/403/404 da erişim var demektir). Erişilemeyen hedefleri çıktıdaki listeyle IT'ye iletin. `sertifika:` satırlarında kurumun adı veya bir firewall ürünü görünüyorsa SSL inspection vardır; kurumsal CA sertifikası gerekir.
 
 [Docker'ın resmi talimatları](https://docs.docker.com/engine/install/ubuntu/) ile (Ubuntu'nun kendi `docker.io` paketi değil; Compose sürümü eski kalır):
 
