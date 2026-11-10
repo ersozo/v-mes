@@ -1,4 +1,5 @@
 import { BarChart3, ChartPie, Rows3 } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ChartType } from "../components/ChartCard";
 import { Table } from "../components/ui";
@@ -46,6 +47,35 @@ export function lossSteps(m: OeeMetrics): Step[] | null {
     { name: "Tam verimli", kind: "total", value: full, base: 0, share: full / P },
   ];
 }
+
+/** Etiketler üst üste binmesin: her kelime ayrı satır ("Planlı" / "süre"); çok dar kartta eğik tek satır. */
+function StepTick({ x, y, payload, angled }: { x?: number | string; y?: number | string; payload?: { value: string }; angled?: boolean }) {
+  const label = String(payload?.value ?? "");
+  if (angled) {
+    return (
+      <text x={x} y={y} dy={10} textAnchor="end" fill="var(--muted)" fontSize={11} transform={`rotate(-35, ${x}, ${y})`}>
+        {label}
+      </text>
+    );
+  }
+  return (
+    <text x={x} y={y} textAnchor="middle" fill="var(--muted)" fontSize={11}>
+      {label.split(" ").map((w, i) => (
+        <tspan key={i} x={x} dy={i === 0 ? 12 : 13}>{w}</tspan>
+      ))}
+    </text>
+  );
+}
+
+/** Y ekseni için yuvarlak süre adımları ("2 sa", "4 sa"); "8 sa 20 dk" gibi uzun etiketler dar eksende kırılıyordu. */
+const TICK_STEPS = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+function durationTicks(max: number): number[] {
+  const step = TICK_STEPS.find((t) => max / t <= 5) ?? Math.ceil(max / 5 / 86400) * 86400;
+  return Array.from({ length: Math.ceil(max / step) + 1 }, (_, i) => i * step);
+}
+
+/** Kategori başına bu genişlikten (px) azsa etiketler eğik yazılır. */
+const MIN_CATEGORY_PX = 48;
 
 interface Part {
   name: string;
@@ -106,12 +136,21 @@ export function WaterfallTable({ metrics }: { metrics: OeeMetrics }) {
 
 export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: WaterfallType }) {
   const steps = lossSteps(metrics);
+  // Callback ref: kap, veri geldikten veya tür değiştikten sonra da bağlanır
+  const [width, setWidth] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const box = useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect();
+    ro.current = el ? new ResizeObserver(([e]) => setWidth(e!.contentRect.width)) : null;
+    if (el) ro.current!.observe(el);
+  }, []);
   if (!steps) {
-    return <p className="px-3 py-10 text-center text-ink-2">Kayıp şelalesi için performans hesaplanabilmeli (iş emri ve ideal çevrim süresi gerekli).</p>;
+    return <p className="px-3 py-10 text-center text-ink-2">Kayıplar için performans hesaplanabilmeli (iş emri ve ideal çevrim süresi gerekli).</p>;
   }
 
   const total = metrics.planned_seconds;
   const parts = lossParts(steps);
+  const ticks = durationTicks(total);
 
   if (type === "stacked") {
     // Planlı sürenin tek çubukta dağılımı
@@ -158,14 +197,15 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
     );
   }
 
+  const angled = width > 0 && width / steps.length < MIN_CATEGORY_PX;
   return (
-    <>
+    <div ref={box}>
       <div className="px-2 pb-1">{waterfallLegend}</div>
-      <ResponsiveContainer width="100%" height={300}>
+      <ResponsiveContainer width="100%" height={angled ? 320 : 300}>
         <BarChart data={steps} margin={{ top: 24, right: 12, bottom: 4, left: 4 }} barCategoryGap="22%">
           <CartesianGrid {...gridProps} />
-          <XAxis dataKey="name" {...axisProps} interval={0} tick={{ fill: "var(--muted)", fontSize: 11 }} />
-          <YAxis {...axisProps} axisLine={false} width={56} tickFormatter={(v: number) => duration(v)} />
+          <XAxis dataKey="name" {...axisProps} interval={0} height={angled ? 56 : 36} tick={<StepTick angled={angled} />} />
+          <YAxis {...axisProps} axisLine={false} width={44} domain={[0, ticks[ticks.length - 1]!]} ticks={ticks} tickFormatter={(v: number) => duration(v)} />
           <Tooltip
             cursor={{ fill: "var(--surface-2)" }}
             content={(p) => {
@@ -184,6 +224,6 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
           </Bar>
         </BarChart>
       </ResponsiveContainer>
-    </>
+    </div>
   );
 }

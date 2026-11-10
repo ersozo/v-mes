@@ -147,7 +147,7 @@ test.describe("raporlar", () => {
 
     // Tablo yalnızca kart ikonundan açılır; tür seçicide ikinci bir "Tablo" yok
     await expect(page.getByRole("radiogroup", { name: "Duruş nedenleri grafik türü" }).getByRole("radio", { name: "Tablo" })).toHaveCount(0);
-    await page.getByRole("radiogroup", { name: "Kayıp şelalesi grafik türü" }).getByRole("radio", { name: "Halka" }).click();
+    await page.getByRole("radiogroup", { name: "Kayıplar grafik türü" }).getByRole("radio", { name: "Halka" }).click();
     await expect(page).toHaveURL(/losses\.type=donut/);
 
     await page.getByRole("button", { name: /Tema:/ }).click(); // sistem → açık

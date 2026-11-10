@@ -150,7 +150,7 @@ class OeeResult:
             "scrap_count": self.scrap_count,
             "off_plan_count": self.off_plan_count,
             "unattributed_count": self.unattributed_count,
-            # Kayıp şelalesi (saniye): planlı → çalışma → net (ideal × toplam) → tam verimli (ideal × iyi)
+            # Kayıplar (saniye): planlı → çalışma → net (ideal × toplam) → tam verimli (ideal × iyi)
             "losses": {
                 "availability_seconds": round(self.planned_seconds - self.run_seconds),
                 "performance_seconds": round(self.run_seconds - self.ideal_output_seconds) if self.performance is not None else None,

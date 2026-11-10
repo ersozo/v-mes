@@ -134,7 +134,7 @@ export function ReportsPage() {
 
         <ChartCard<WaterfallType>
           id="losses"
-          title="Kayıp şelalesi"
+          title="Kayıplar"
           subtitle="Planlı sürenin nereye gittiği"
           types={WATERFALL_TYPES}
           defaultType="waterfall"
