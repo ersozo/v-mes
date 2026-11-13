@@ -32,7 +32,7 @@ export function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center px-4">
+    <div className="flex min-h-dvh items-center justify-center px-4">
       <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-2xl border border-line bg-surface p-7">
         <div className="flex items-center gap-2 text-lg font-semibold">
           <Factory className="size-6 text-accent" aria-hidden />
