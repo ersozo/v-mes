@@ -92,6 +92,26 @@ describe("durum makinesi — çevrimdışı", () => {
     for (let s = 0; s <= 31; s++) ev.push(...e.tick(T0 + s * 1000));
     expect(states(ev)).toEqual([["offline", 0]]);
   });
+
+  it("servis çalışırken eklenen makine, eklendiği andan önceye geri tarihlenmez", () => {
+    const e = engine();
+    const added = 3 * 3600; // servis açıldıktan 3 saat sonra tanımlandı
+    e.setProfiles([tagMachine], T0 + added * 1000);
+    const ev: EngineEvent[] = [];
+    for (let s = added; s <= added + 31; s++) ev.push(...e.tick(T0 + s * 1000));
+    expect(states(ev)).toEqual([["offline", added]]);
+    // heartbeat'i hiç gelmeyen yeni edge de eklendiği andan sayılır
+    expect(ofType(ev, "edge")).toMatchObject([{ edgeId: "edge-01", online: false, at: at(added) }]);
+  });
+
+  it("listeden çıkarılıp yeniden eklenen makinenin izlemesi yeniden başlar", () => {
+    const e = engine(tagMachine);
+    e.setProfiles([], T0 + 10_000);
+    e.setProfiles([tagMachine], T0 + 100_000);
+    const ev: EngineEvent[] = [];
+    for (let s = 100; s <= 131; s++) ev.push(...e.tick(T0 + s * 1000));
+    expect(states(ev)).toEqual([["offline", 100]]);
+  });
 });
 
 describe("durum makinesi — yeniden başlatma ve edge", () => {

@@ -75,7 +75,7 @@ export class Ingestor {
     for (const bad of invalid) this.log.warn({ machine: bad.code, error: bad.error }, "geçersiz tag konfigürasyonu; makine atlandı");
     this.machinesByCode = new Map(machines.map((m) => [m.code, m]));
     this.machinesById = new Map(machines.map((m) => [m.id, m]));
-    this.engine.setProfiles(machines.map(toProfile));
+    this.engine.setProfiles(machines.map(toProfile), Date.now());
     this.engine.updateSettings({
       minDowntimeMs: settings.minDowntimeSeconds * 1000,
       edgeTimeoutMs: settings.edgeHeartbeatTimeoutSeconds * 1000,

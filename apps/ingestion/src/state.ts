@@ -77,6 +77,8 @@ export class StateEngine {
   private readonly runtimes = new Map<number, Runtime>();
   private readonly heartbeats = new Map<string, number>();
   private readonly edgeOnline = new Map<string, boolean>();
+  /** İzlemenin başladığı an: açılışta tanınan makineler için servisin açılışı, sonradan eklenenler için eklendiği an. */
+  private readonly watchedSince = new Map<number, number>();
 
   constructor(
     private settings: EngineSettings,
@@ -87,9 +89,13 @@ export class StateEngine {
     this.settings = settings;
   }
 
-  setProfiles(profiles: MachineProfile[]): void {
+  setProfiles(profiles: MachineProfile[], now = this.startedAt): void {
     this.profiles.clear();
-    for (const p of profiles) this.profiles.set(p.id, p);
+    for (const p of profiles) {
+      this.profiles.set(p.id, p);
+      if (!this.watchedSince.has(p.id)) this.watchedSince.set(p.id, Math.max(now, this.startedAt));
+    }
+    for (const id of this.watchedSince.keys()) if (!this.profiles.has(id)) this.watchedSince.delete(id);
   }
 
   /** Servis açılışında veritabanındaki açık durum aralıkları ve açık duruşlarla devam eder. */
@@ -157,9 +163,11 @@ export class StateEngine {
 
     for (const [id, profile] of this.profiles) {
       const rt = this.rt(id);
-      const lastRecv = rt.lastRecv ?? this.startedAt;
+      // Hiç veri gelmemişse kesinti, makinenin izlenmeye başladığı andan sayılır (öncesine geri tarihlenmez)
+      const watched = this.watchedSince.get(id) ?? this.startedAt;
+      const lastRecv = rt.lastRecv ?? watched;
       if (rt.state !== "offline" && now - lastRecv > profile.offlineTimeoutMs) {
-        const at = rt.lastTs ?? rt.since ?? new Date(this.startedAt);
+        const at = rt.lastTs ?? rt.since ?? new Date(watched);
         events.push(...this.apply(id, rt, "offline", at, now));
       } else {
         events.push(...this.checkDowntime(id, rt, now));
@@ -168,7 +176,7 @@ export class StateEngine {
 
     const edges = new Set([...[...this.profiles.values()].map((p) => p.edgeId), ...this.heartbeats.keys()]);
     for (const edgeId of edges) {
-      const last = this.heartbeats.get(edgeId) ?? this.startedAt;
+      const last = this.heartbeats.get(edgeId) ?? this.edgeWatchedSince(edgeId);
       if (now - last > this.settings.edgeTimeoutMs && this.edgeOnline.get(edgeId) !== false) {
         this.edgeOnline.set(edgeId, false);
         events.push({ type: "edge", edgeId, online: false, at: new Date(last) });
@@ -189,6 +197,16 @@ export class StateEngine {
   }
 
   // -------------------------------------------------------------------------
+
+  /** Edge'in izlenmeye başladığı an: makinelerinden en erken izlenmeye başlayanınki. */
+  private edgeWatchedSince(edgeId: string): number {
+    let since: number | null = null;
+    for (const p of this.profiles.values()) {
+      const w = this.watchedSince.get(p.id);
+      if (p.edgeId === edgeId && w !== undefined && (since === null || w < since)) since = w;
+    }
+    return since ?? this.startedAt;
+  }
 
   private rt(machineId: number): Runtime {
     let rt = this.runtimes.get(machineId);
