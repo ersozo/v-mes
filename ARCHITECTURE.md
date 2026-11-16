@@ -36,6 +36,8 @@ Uçtan uca bir Endüstriyel IoT veri toplama, canlı izleme ve OEE raporlama sis
 ### 1.2. Kapsam dışı (v1)
 Modbus/OPC UA, SSO/LDAP, çoklu fabrika (multi-tenant), ERP entegrasyonu, bakım (CMMS) modülü.
 
+> **Karar (2026-11-16): fabrika seviyesi eklenecek.** İki fabrikanın çalışma düzeni (vardiyalar, planlı duruşlar) farklı; ikinci fabrikanın makineleri tanımlanmadan önce hiyerarşiye **Fabrika → Alan → Hat → Makine** seviyesi eklenmelidir (bkz. §14, aşama 8). O zamana kadar Fabrika 1 tek fabrika olarak çalışır; alan adları fabrika önekiyle verilir (ör. "Fabrika 1 – Mekanik İmalat", slug `f1-mekanik-imalat`).
+
 ---
 
 ## 2. Teknoloji Yığını
@@ -395,3 +397,4 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 5 | Ön yüz | Canlı panel, makine detayı, operatör ekranı, konfigüratör, raporlar |
 | 6 | Sağlamlaştırma | TLS, retention/partition job'ları, uçtan uca testler, dokümantasyon |
 | 7 | Saha doğrulaması | Fiziksel S7-1200/1500 test PLC'si ile bağlantı, PLC bağlantı testi uç noktası, gerçek adreslerle akış doğrulaması |
+| 8 | Fabrika seviyesi (**ikinci fabrikadan önce zorunlu**) | `sites` tablosu ve `areas.site_id`; vardiya, planlı duruş, saat dilimi ve bakım saati gibi şu an sistem genelinde tek olan ayarların fabrika bazına taşınması; ekranlarda ve raporlarda fabrika seçimi/filtresi; gerekirse kullanıcıların fabrikaya göre yetkilendirilmesi. Açık tasarım soruları: UNS topic'ine fabrika eklenecek mi (`factory/{site}/{area}/…`, mevcut akışların yeniden dağıtımı gerekir) yoksa fabrika alandan mı çözülecek; alan slug'larının benzersizliği fabrika içinde mi olacak; mevcut Fabrika 1 verisinin taşınması |
