@@ -96,7 +96,7 @@ function EdgeDialog({ edge, onClose }: { edge: Edge | "new" | null; onClose: () 
           </Field>
           <Field label="Ad">{(id) => <Input id={id} value={form.name} placeholder="Mekanik HUBBOX" onChange={(ev) => setForm({ ...form, name: ev.target.value })} />}</Field>
         </div>
-        <Field label="Node-RED adresi" hint="Sunucudan erişilebilen adres, ör. http://10.146.168.19:1880">
+        <Field label="Node-RED adresi" hint="Sunucudan erişilebilen adres, ör. https://10.146.168.19:1880">
           {(id) => <Input id={id} className="font-mono" value={form.nodered_url} onChange={(ev) => setForm({ ...form, nodered_url: ev.target.value })} />}
         </Field>
         <Field label="Not">{(id) => <Input id={id} value={form.notes} placeholder="Konum, seri no…" onChange={(ev) => setForm({ ...form, notes: ev.target.value })} />}</Field>

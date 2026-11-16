@@ -5,7 +5,7 @@ Bu doküman, sisteme yeni bir makinenin (ve onun PLC'sini okuyan HUBBOX gateway'
 ```
 PLC (S7) ──102──► HUBBOX (Node-RED) ──MQTT 1883──► Sunucu (V-MES)
                         ▲
-                        └──── HTTP 1880 (akış dağıtımı) ──── V-MES
+                        └──── HTTPS 1880 (akış dağıtımı) ─── V-MES
 ```
 
 Her makinenin PLC'si, o makinedeki HUBBOX içinde çalışan Node-RED tarafından okunur. V-MES, okuma akışlarını her HUBBOX'a **ayrı ayrı** dağıtır; HUBBOX'taki diğer (MES dışı) akışlara dokunmaz.
@@ -56,7 +56,7 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 
 | Yön | Port | Amaç |
 |---|---|---|
-| Sunucu → HUBBOX | TCP 1880 | Akış dağıtımı ve kontrol (Node-RED Admin API) |
+| Sunucu → HUBBOX | TCP 1880 (HTTPS) | Akış dağıtımı ve kontrol (Node-RED Admin API) |
 | HUBBOX → Sunucu | TCP 1883 (TLS: 8883) | Telemetri (MQTT) |
 
 ## 4. Sinyalleri belirleme
@@ -81,7 +81,7 @@ Makine için hangi PLC sinyallerinin ne anlama geldiğini üretimle birlikte net
 |---|---|---|
 | Kod | `hubbox-mekanik` | küçük harf, rakam, tire; **sonradan değiştirilemez** (MQTT topic'inde ve Node-RED sekme kimliklerinde kullanılır) |
 | Ad | Mekanik HUBBOX | |
-| Node-RED adresi | `http://10.146.168.19:1880` | sunucudan erişilebilen adres |
+| Node-RED adresi | `https://10.146.168.19:1880` | sunucudan erişilebilen adres |
 
 Ardından **Kontrol**: tüm maddeler ✓ olmalı (erişim, kimlik doğrulama, Node-RED ve `node-red-contrib-s7` sürümü, MQTT adresi). Kontrol hiçbir şeyi değiştirmez; HUBBOX'taki mevcut sekmeleri ve S7 bağlantılarını listeler.
 

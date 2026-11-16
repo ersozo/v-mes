@@ -18,7 +18,7 @@ class FlowConflictError(NodeRedError):
 class NodeRedAdmin:
     def __init__(self, settings: NodeRedSettings, client: httpx.Client | None = None) -> None:
         self._s = settings
-        self._client = client or httpx.Client(base_url=settings.url, timeout=15)
+        self._client = client or httpx.Client(base_url=settings.url, timeout=15, verify=settings.verify_tls)
         self._token: str | None = None
         self._auth: bool | None = None
 

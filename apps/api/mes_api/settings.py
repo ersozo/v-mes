@@ -39,6 +39,9 @@ class NodeRedSettings:
     url: str
     user: str | None
     password: str | None
+    # HTTPS'te sertifika doğrulaması. HUBBOX'lar üreticinin genel, IP içermeyen sertifikasını kullanıyor ve
+    # kurumsal firewall araya girebiliyor; bu yüzden sahada kapatılabilir (EDGE_NODERED_TLS_VERIFY=false).
+    verify_tls: bool = True
 
     @classmethod
     def for_url(cls, url: str) -> NodeRedSettings:
@@ -47,6 +50,7 @@ class NodeRedSettings:
             url=url.rstrip("/"),
             user=os.environ.get("NODERED_ADMIN_USER") or None,
             password=os.environ.get("NODERED_ADMIN_PASSWORD") or None,
+            verify_tls=(os.environ.get("EDGE_NODERED_TLS_VERIFY") or "true").lower() != "false",
         )
 
 

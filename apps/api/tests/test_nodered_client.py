@@ -49,3 +49,12 @@ def test_auth_required_but_no_credentials_gives_clear_error():
 
     with pytest.raises(NodeRedError, match="NODERED_ADMIN_USER"):
         client(handler).get_flows()
+
+
+def test_tls_verify_defaults_on_and_can_be_disabled(monkeypatch):
+    # HUBBOX'lar HTTPS'te üreticinin genel sertifikasını kullanır; doğrulama yalnızca açıkça kapatılınca kapanır
+    for value, expected in [("", True), ("true", True), ("false", False), ("FALSE", False)]:
+        monkeypatch.setenv("EDGE_NODERED_TLS_VERIFY", value)
+        assert NodeRedSettings.for_url("https://edge:1880").verify_tls is expected
+    monkeypatch.delenv("EDGE_NODERED_TLS_VERIFY")
+    assert NodeRedSettings.for_url("https://edge:1880").verify_tls is True

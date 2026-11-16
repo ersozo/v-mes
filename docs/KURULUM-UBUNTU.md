@@ -31,7 +31,7 @@ Kuruluma başlamadan IT ile şunları netleştirin:
 | 1 | Sanal makine | Ubuntu Server 24.04 LTS (bkz. §1) |
 | 2 | Sabit IP | Sanal makinenin kurumsal ağdaki IP'si sabit olmalı (HUBBOX'lar MQTT'yi bu adrese gönderir). Bir DNS adı da (ör. `mes.fabrika.local`) önerilir |
 | 3 | Gelen erişim → sanal makine | **TCP 443** ve 80 (arayüz; kullanıcılar/tabletler; 80 yalnızca 443'e yönlendirir), **TCP 8883** (HUBBOX'lardan MQTT, TLS), **TCP 22** (SSH; yalnızca yönetici ağından) |
-| 4 | Giden erişim sanal makine → HUBBOX'lar | **TCP 1880** (Node-RED Admin API; akış dağıtımı) — her HUBBOX için |
+| 4 | Giden erişim sanal makine → HUBBOX'lar | **TCP 1880, HTTPS** (Node-RED Admin API; akış dağıtımı) — her HUBBOX için. Firewall'da uygulama olarak SSL/TLS de izinli olmalı (yalnızca HTTP yetmez) |
 | 5 | Kurulum sırasında internet | Docker imajları ve Ubuntu paketleri için (proxy varsa adresi) |
 | 6 | Saat | Sanal makine ve **tüm HUBBOX'lar** kurumsal NTP sunucusuna senkron (NTP sunucusunun adresi) |
 | 7 | Sertifika | `mes.fabrika.local` (ve/veya IP) için kurumsal CA'dan sunucu sertifikası; yoksa kendinden imzalı (bkz. §5.3) |
@@ -239,7 +239,7 @@ alias mes='docker compose -f /opt/v-mes/docker-compose.yml -f /opt/v-mes/docker-
 
 ### 6.1 Ayarlar (tüm HUBBOX'lar için ortak)
 
-**Her HUBBOX'a CA sertifikası:** Node-RED broker sertifikasını `ca.crt` ile doğrular. `infra/certs/ca.crt` dosyasını her HUBBOX'ta Node-RED'in okuyabildiği bir yola koyun (Node-RED konteynerde çalışıyorsa veri klasörü altında, ör. `/data/certs/ca.crt`). Yol tüm HUBBOX'larda aynı olmalıdır.
+**Her HUBBOX'a CA sertifikası:** Node-RED broker sertifikasını `ca.crt` ile doğrular. `infra/certs/ca.crt` dosyasını her HUBBOX'ta Node-RED'in okuyabildiği bir yola koyun (Node-RED konteynerde çalışıyorsa veri klasörü altında, ör. `/data/certs/ca.crt`). Yol tüm HUBBOX'larda aynı olmalıdır. HUBBOX'ta SSH yoksa panelin Portainer'ından Node-RED konteynerinin konsolunu (`/bin/sh`) açıp `mkdir -p /data/certs` ve `cat > /data/certs/ca.crt` ile yapıştırabilirsiniz; `sha256sum` ile sunucudaki dosyayla karşılaştırın.
 
 `.env` içinde:
 
@@ -247,6 +247,7 @@ alias mes='docker compose -f /opt/v-mes/docker-compose.yml -f /opt/v-mes/docker-
 FLOW_MQTT_TLS=true
 EDGE_NODERED_USER=<HUBBOX Node-RED kullanıcısı>
 EDGE_NODERED_PASSWORD=<HUBBOX Node-RED şifresi>
+EDGE_NODERED_TLS_VERIFY=false            # HUBBOX sertifikası üreticinin genel sertifikası; trafik yine şifreli
 FLOW_MQTT_MODE=inline
 FLOW_MQTT_HOST=<sunucunun kurumsal IP'si veya DNS adı; sertifikanın SAN'ında olmalı>
 FLOW_MQTT_USER=<MQTT_NODERED_USER ile aynı>
@@ -260,7 +261,7 @@ mes up -d api            # yeni ayarlarla API'yi yeniden oluştur
 
 ### 6.2 HUBBOX'ı ekleyin
 
-Arayüzde **Edge cihazları → Edge ekle**: kod (ör. `hubbox-mekanik`), ad, Node-RED adresi (`http://10.146.168.19:1880`). Ardından **Kontrol**: tüm maddeler ✓ olmalı ve son satır "Akışlar MQTT'ye `<FLOW_MQTT_HOST>:8883` adresinden bağlanacak (mod: inline, TLS: açık)" olmalı.
+Arayüzde **Edge cihazları → Edge ekle**: kod (ör. `hubbox-mekanik`), ad, Node-RED adresi (`https://10.146.168.19:1880`; HUBBOX'ta Node-RED HTTPS ile çalışır, panel ise 443'tedir). Ardından **Kontrol**: tüm maddeler ✓ olmalı ve son satır "Akışlar MQTT'ye `<FLOW_MQTT_HOST>:8883` adresinden bağlanacak (mod: inline, TLS: açık)" olmalı.
 
 HUBBOX'tan sunucunun MQTT portuna erişimi ayrıca doğrulamak için HUBBOX'taki Node-RED'de geçici bir `mqtt out` düğümüyle `FLOW_MQTT_HOST:8883` adresine TLS (aynı CA dosyası) ile bağlanmayı deneyebilirsiniz (bağlandı → yeşil). Sonra düğümü silin.
 
@@ -355,6 +356,9 @@ Kurulumu teslim almadan önce:
 | SSH bağlantısı koptu, tekrar bağlanılamıyor | `ufw` SSH kuralı olmadan açıldı; sanal makine konsolundan (hipervizör) `sudo ufw allow 22/tcp` |
 | Sunucunun IP'sinden arayüze erişilemiyor, sunucuda `curl -k https://localhost` çalışıyor | Kurumsal güvenlik duvarında 443; `ufw status` |
 | Edge Kontrol: Node-RED'e ulaşılamadı | Sunucu → HUBBOX:1880 erişimi (kurumsal güvenlik duvarı), edge adresi |
+| Edge Kontrol: "Server disconnected without sending a response" | Edge adresi `http://`; HUBBOX'ta Node-RED HTTPS ister → `https://` |
+| Sunucuda `curl -k https://<hubbox>:1880` TCP'ye bağlanıyor, "Client hello"dan sonra zaman aşımı | Firewall TLS'i kesiyor: kuralda uygulama olarak SSL/TLS izni veya SSL incelemesi muafiyeti |
+| Edge Kontrol: `CERTIFICATE_VERIFY_FAILED` | `EDGE_NODERED_TLS_VERIFY=false` (§6.1) ve `mes up -d api` |
 | Makine "Bağlantı yok", HUBBOX'ta veri var | HUBBOX → sunucu:8883 erişimi; `FLOW_MQTT_HOST` HUBBOX'tan erişilebilen adres mi ve sertifikanın SAN'ında mı? HUBBOX'ta `FLOW_MQTT_CA_FILE` yolunda `ca.crt` var mı? HUBBOX Node-RED loglarında TLS hatası. EMQX panelinde (SSH tüneliyle, §4) istemci listesi |
 | Arayüzde "Edge saati kaymış" | HUBBOX'ın NTP ayarı |
 | Sunucu saati kaymış | `timedatectl`; NTP sunucusu (§2.3) erişilebilir mi (UDP 123) |
