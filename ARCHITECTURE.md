@@ -131,6 +131,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 | `products` | `id`, `code`, `name` |
 | `product_machine_rates` | `product_id`, `machine_id`, `ideal_cycle_seconds` |
 | `shift_definitions` | `id`, `name`, `start_local`, `end_local`, `days_mask` (gece yarısını aşan vardiya desteklenir) |
+| `machine_shifts` | `machine_id`, `shift_definition_id` — makinenin çalıştığı vardiyalar; satırı olmayan makine bütün aktif vardiyalarda çalışır |
 | `planned_stop_definitions` | Mola/yemek gibi tekrarlı planlı duruşlar (vardiyaya bağlı) |
 | `downtime_reasons` | `id`, `code`, `name`, `category` (`unplanned` \| `planned` \| `changeover` …), `parent_id`, `color` (isteğe bağlı palet anahtarı; NULL → kategori rengi) |
 | `users` | `id`, `username`, `password_hash` (argon2), `role`, `is_active` |
@@ -255,6 +256,7 @@ OEE               = A × P × Q
 
 - **Kullanılabilirlik kaybı yalnızca kayıtlı duruşlardan** (`downtime_logs`, ≥ `min_downtime_seconds`) gelir. Mikro duruşlar çalışma süresinde kalır ve performans kaybı olarak görünür.
 - **Nedeni atanmamış duruşlar** plansız sayılır (operatör neden atayana kadar). Operatör "planned" kategorili bir neden atarsa o süre planlı süreden düşülür.
+- **Makine vardiya planı** (`machine_shifts`): her makinenin planlı süresi yalnızca atandığı vardiyalardan gelir. Makinenin vardiyası olmayan zamandaki duruş kayıp sayılmaz, Pareto'ya girmez (`excluded_*` olarak bildirilir) ve operatörden neden beklenmez (`off_plan`). Atamalar ve vardiya tanımları geçmiş tutmaz; raporlar güncel plana göre yeniden hesaplanır (geçerlilik tarihli plan ayrı bir adımdır).
 - **Verisiz süre** (vardiya içinde hiç durum aralığı olmayan zaman; ör. ingestion veya edge kapalıyken) makineye ne kayıp ne kazanç yazılır: planlı süreden düşülür, `no_data_seconds` olarak raporlanır ve uyarı üretilir.
 - **Adetler** yalnızca `counter_deltas_1m` toplamından gelir (bkz. §6.3). Dakika kovası, başlangıcı planlı sürede ise OEE'ye dahildir; planlı süre dışındaki üretim `off_plan_count` olarak ayrıca raporlanır. Hurda: `scrap_source = 'plc'` ise sayaç farkı, `manual` ise `manual_scrap_entries` toplamı (toplam adetle sınırlı).
 - **İdeal çevrim süresi**, ilgili dakikada makinede çalışan iş emrinin (`production_order_runs`) ürününe göre `product_machine_rates` tablosundan alınır. İş emri olmadan veya çevrim süresi tanımsız üretilen adetler (`unattributed_count`) performansa girmez; üretildikleri "hızı bilinmeyen" dilimin (iş emri/çevrim süresi olmayan kesintisiz planlı süre) çalışma süresi de paydan düşülür (`unattributed_run_seconds`) ve uyarı üretilir. Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez. Hızı bilinmeyen ama üretimsiz dilim paydada kalır (hız kaybıdır). Bütün çalışma süresi hızı bilinmeyen dilimdeyse Performance ve OEE `null` döner (sessizce 0 veya 1 yazılmaz). Kalite bütün adetlerle hesaplanır.

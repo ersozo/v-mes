@@ -133,12 +133,14 @@ export function MachineDetailPage() {
                       {d.reason_color && <span className="inline-block size-2.5 rounded-sm" style={{ background: reasonColor(d.category, d.reason_color) }} aria-hidden />}
                       {d.reason_name}
                     </span>
+                  ) : d.off_plan ? (
+                    <span className="text-[12px] text-muted" title="Makinenin vardiyası dışında; OEE'ye ve Pareto'ya girmez">Plan dışı</span>
                   ) : <CategoryTag category="unassigned" />}
                 </td>
                 <td className="text-ink-2">{d.note ?? ""}</td>
                 <td className="text-right">
                   {can(user, "operate") && (
-                    <Button size="sm" variant={d.reason_id ? "ghost" : "secondary"} onClick={() => setAssign(d)}>
+                    <Button size="sm" variant={d.reason_id || d.off_plan ? "ghost" : "secondary"} onClick={() => setAssign(d)}>
                       {d.reason_id ? "Değiştir" : "Neden gir"}
                     </Button>
                   )}

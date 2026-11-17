@@ -11,7 +11,7 @@ import pymssql
 from fastapi import HTTPException, status
 
 from mes_api.db import fetch_all, fetch_one
-from mes_api.oee.calendar import PlannedStopDef, ShiftDef
+from mes_api.oee.calendar import PlannedStopDef, PlantPlan, ShiftDef, shift_instances
 from mes_api.oee.engine import Downtime, MachineData, OrderRun
 
 Scope = str  # "plant" | "area" | "line" | "machine"
@@ -46,6 +46,19 @@ def load_shifts(conn: pymssql.Connection) -> list[ShiftDef]:
     for s in stops:
         by_shift[s["shift_definition_id"]].append(PlannedStopDef(s["name"], _time(s["start_local"]), s["duration_minutes"]))
     return [ShiftDef(s["id"], s["name"], _time(s["start_local"]), _time(s["end_local"]), s["days_mask"], tuple(by_shift[s["id"]])) for s in shifts]
+
+
+def load_machine_shifts(conn: pymssql.Connection) -> dict[int, frozenset[int]]:
+    """Makine → çalıştığı vardiyalar. Satırı olmayan makine sözlükte yer almaz (bütün vardiyalar)."""
+    out: dict[int, set[int]] = defaultdict(set)
+    for r in fetch_all(conn, "SELECT machine_id, shift_definition_id FROM dbo.machine_shifts"):
+        out[r["machine_id"]].add(r["shift_definition_id"])
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def load_plant_plan(conn: pymssql.Connection, start: datetime, end: datetime) -> PlantPlan:
+    """[start, end) için makine bazında vardiya planı."""
+    return PlantPlan(shift_instances(load_shifts(conn), start, end, plant_timezone(conn)), load_machine_shifts(conn))
 
 
 def resolve_machines(conn: pymssql.Connection, scope: Scope, scope_id: int | None) -> list[MachineInfo]:

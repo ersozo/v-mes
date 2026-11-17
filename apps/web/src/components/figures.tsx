@@ -53,10 +53,11 @@ export function StatTile({
   );
 }
 
-export function OeeTiles({ m, hero = true }: { m: { availability: number | null; performance: number | null; quality: number | null; oee: number | null } | undefined; hero?: boolean }) {
+export function OeeTiles({ m, hero = true }: { m: { availability: number | null; performance: number | null; quality: number | null; oee: number | null; on_plan?: boolean } | undefined; hero?: boolean }) {
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <StatTile hero={hero} label="OEE" value={pct(m?.oee)} meter={m?.oee ?? null} sub="Kullanılabilirlik × Performans × Kalite" />
+      <StatTile hero={hero} label="OEE" value={pct(m?.oee)} meter={m?.oee ?? null}
+        sub={m?.on_plan === false ? "Bu vardiyada planlı üretim yok" : "Kullanılabilirlik × Performans × Kalite"} />
       <StatTile label="Kullanılabilirlik" value={pct(m?.availability)} meter={m?.availability ?? null} sub="Çalışma / planlı süre" />
       <StatTile label="Performans" value={pct(m?.performance)} meter={m?.performance ?? null} sub="İdeal hız / gerçek hız" />
       <StatTile label="Kalite" value={pct(m?.quality)} meter={m?.quality ?? null} sub="İyi / toplam adet" />

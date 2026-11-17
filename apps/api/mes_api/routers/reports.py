@@ -16,9 +16,9 @@ from fastapi.responses import StreamingResponse
 from mes_api.db import fetch_all, fetch_one
 from mes_api.deps import any_user, get_db
 from mes_api.oee import intervals as iv
-from mes_api.oee.calendar import planned_windows, shift_instances
+from mes_api.oee.calendar import PlantPlan, shift_instances
 from mes_api.oee.engine import OeeResult, compute, periods
-from mes_api.oee.repository import MachineInfo, load_machine_data, load_shifts, plant_timezone, resolve_machines
+from mes_api.oee.repository import MachineInfo, load_machine_data, load_machine_shifts, load_shifts, plant_timezone, resolve_machines
 from mes_api.oee.window import iso, resolve_window, utcnow
 from mes_api.plc import TagDefinition
 
@@ -41,7 +41,8 @@ class Ctx:
         self.machines = resolve_machines(conn, scope, scope_id)
         # Vardiya örnekleri, pencereyi aşan vardiyalar için biraz geniş alınır
         self.instances = shift_instances(self.shifts, self.start, self.end, self.tz)
-        self.shift_windows, self.planned_stops = planned_windows(self.instances)
+        # Makine bazında plan: her makine yalnızca atandığı vardiyalarda planlı süreye sahiptir
+        self.plan = PlantPlan(self.instances, load_machine_shifts(conn))
 
     def window_dict(self) -> dict:
         return {"from": iso(self.start), "to": iso(self.end), "label": self.window_label, "timezone": str(self.tz.key)}
@@ -91,7 +92,8 @@ def oee(ctx: Ctx = Depends(_ctx), group_by: GroupBy = "none", breakdown: Literal
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
 
     def calc(m: MachineInfo, start: datetime, end: datetime) -> OeeResult:
-        return compute(data[m.id], (start, end), ctx.shift_windows, ctx.planned_stops, ctx.now)
+        plan = ctx.plan.for_machine(m.id)
+        return compute(data[m.id], (start, end), plan.shift_windows, plan.planned_stops, ctx.now)
 
     def total(results: list[OeeResult]) -> OeeResult:
         acc = OeeResult(machine_count=0)
@@ -162,13 +164,13 @@ def downtime_pareto(ctx: Ctx = Depends(_ctx), planned_only: bool = Query(default
         {"start": ctx.start, "end": ctx.end})
 
     window = [(ctx.start, min(ctx.end, ctx.now))]
-    scope_windows = iv.intersect(ctx.shift_windows, window) if planned_only else window
+    scope_by_machine = {m.id: iv.intersect(ctx.plan.for_machine(m.id).shift_windows, window) if planned_only else window for m in ctx.machines}
     agg: dict = {}
     # Vardiya dışında kalan duruşlar sessizce kaybolmasın: kart altında not olarak gösterilir
     excluded_seconds, excluded_count = 0.0, 0
     for r in rows:
         own = [(r["start_ts"], r["end_ts"] or ctx.now)]
-        seconds = iv.total_seconds(iv.intersect(own, scope_windows))
+        seconds = iv.total_seconds(iv.intersect(own, scope_by_machine[r["machine_id"]]))
         outside = iv.total_seconds(iv.intersect(own, window)) - seconds
         excluded_seconds += outside
         if seconds <= 0:
@@ -231,7 +233,11 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
                 "open": d["end_ts"] is None, "reason_id": d["reason_id"], "reason": d["reason"], "category": d["category"] or "unassigned",
                 "color": d["color"], "note": d["note"]}
                for d in downs if d["machine_id"] == m.id]
-        out.append({"machine_id": m.id, "code": m.code, "name": m.name, "segments": segs, "downtimes": dts})
+        plan = ctx.plan.for_machine(m.id)
+        out.append({"machine_id": m.id, "code": m.code, "name": m.name, "segments": segs, "downtimes": dts,
+                    # Makinenin planlı (vardiyası olan) zamanı ve yalnızca kendi vardiyalarının molaları
+                    "plan": [{"from": iso(a), "to": iso(b)} for a, b in iv.intersect(plan.shift_windows, [(ctx.start, ctx.end)])],
+                    "breaks": [{"name": n, "from": iso(a), "to": iso(b)} for i in plan.instances for n, a, b in i.named_stops]})
     shifts = [{"label": i.label, "from": iso(max(i.start, ctx.start)), "to": iso(min(i.end, ctx.end)),
                "planned_stops": [{"name": n, "from": iso(a), "to": iso(b)} for n, a, b in i.named_stops]} for i in ctx.instances]
     return {"window": ctx.window_dict(), "machines": out, "shifts": shifts}
@@ -369,7 +375,11 @@ def live(conn: pymssql.Connection = Depends(get_db), scope: ScopeT = "plant", id
     machines = []
     acc = OeeResult(machine_count=0)
     for m in ctx.machines:
-        r = compute(data[m.id], (ctx.start, ctx.end), ctx.shift_windows, ctx.planned_stops, ctx.now)
+        plan = ctx.plan.for_machine(m.id)
+        r = compute(data[m.id], (ctx.start, ctx.end), plan.shift_windows, plan.planned_stops, ctx.now)
         acc = acc + r
-        machines.append({"machine_id": m.id, "code": m.code, **_metrics(r), "scrap_count": r.scrap_count})
-    return {"window": ctx.window_dict(), "summary": _metrics(acc), "machines": machines}
+        # on_plan: makine bu vardiyada (pencerede) üretim planlı mı — değilse arayüz "planlı üretim yok" der
+        on_plan = bool(iv.intersect(plan.shift_windows, [(ctx.start, ctx.end)]))
+        machines.append({"machine_id": m.id, "code": m.code, **_metrics(r), "scrap_count": r.scrap_count, "on_plan": on_plan})
+    summary = {**_metrics(acc), "on_plan": any(m["on_plan"] for m in machines)}
+    return {"window": ctx.window_dict(), "summary": summary, "machines": machines}

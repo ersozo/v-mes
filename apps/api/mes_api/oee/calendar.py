@@ -78,3 +78,31 @@ def shift_instances(shifts: list[ShiftDef], start: datetime, end: datetime, tz: 
 def planned_windows(instances: list[ShiftInstance]) -> tuple[list[Interval], list[Interval]]:
     """(vardiya aralıkları, planlı duruş aralıkları) — ikisi de birleştirilmiş."""
     return normalize((i.start, i.end) for i in instances), normalize(p for i in instances for p in i.planned_stops)
+
+
+@dataclass(frozen=True)
+class MachinePlan:
+    instances: list[ShiftInstance]
+    shift_windows: list[Interval]
+    planned_stops: list[Interval]
+
+
+class PlantPlan:
+    """Makine bazında üretim planı: fabrika vardiya örneklerinden makinenin çalıştığı vardiyaları seçer.
+
+    ``assignments``: makine → vardiya kimlikleri (``machine_shifts``). Makine sözlükte yoksa bütün vardiyalarda
+    çalışır. Aynı atamaya sahip makineler aynı hesaplanmış planı paylaşır.
+    """
+
+    def __init__(self, instances: list[ShiftInstance], assignments: dict[int, frozenset[int]]):
+        self._instances = instances
+        self._assignments = assignments
+        self._cache: dict[frozenset[int] | None, MachinePlan] = {}
+
+    def for_machine(self, machine_id: int) -> MachinePlan:
+        ids = self._assignments.get(machine_id)
+        plan = self._cache.get(ids)
+        if plan is None:
+            inst = self._instances if ids is None else [i for i in self._instances if i.shift_id in ids]
+            plan = self._cache[ids] = MachinePlan(inst, *planned_windows(inst))
+        return plan

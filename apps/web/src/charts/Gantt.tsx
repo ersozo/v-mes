@@ -1,4 +1,5 @@
-// Durum zaman çizelgesi: makine başına durum bantları, üstlerinde taralı vardiya molaları, altında duruş kayıtları.
+// Durum zaman çizelgesi: makine başına durum bantları, üstlerinde taralı vardiya molaları ve soluk plan dışı zaman,
+// altında duruş kayıtları.
 import { useState } from "react";
 import { CATEGORY_META, reasonColor, STATE_META } from "../components/state";
 import { duration, time } from "../lib/format";
@@ -6,6 +7,9 @@ import type { TimelineResponse } from "../lib/types";
 import { Legend, TooltipBox } from "./common";
 
 /** Vardiya molası: yarı saydam tarama, alttaki durum rengi görünmeye devam eder. */
+/** Plan dışı (makinenin vardiyası yok): durum renkleri soluklaşır; buradaki duruş kayıp sayılmaz. */
+const OFF_PLAN = "color-mix(in oklab, var(--surface) 65%, transparent)";
+
 const BREAK_HATCH = `repeating-linear-gradient(135deg, color-mix(in oklab, ${CATEGORY_META.planned.color} 85%, transparent) 0 1.5px, transparent 1.5px 4px)`;
 
 export const ganttLegend = (
@@ -16,6 +20,7 @@ export const ganttLegend = (
       { color: STATE_META.offline.color, label: STATE_META.offline.label, shape: "square" },
       { color: CATEGORY_META.planned.color, label: "Planlı duruş", shape: "square" },
       { color: BREAK_HATCH, label: "Mola (vardiya tanımı)", shape: "square" },
+      { color: `linear-gradient(${OFF_PLAN}, ${OFF_PLAN}), ${STATE_META.stopped.color}`, label: "Plan dışı (kayıp sayılmaz)", shape: "square" },
     ]}
   />
 );
@@ -34,7 +39,6 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
   const first = Math.ceil(start / (stepH * 3_600_000)) * stepH * 3_600_000;
   for (let t = first; t <= end; t += stepH * 3_600_000) ticks.push(t);
 
-  const breaks = data.shifts.flatMap((s) => s.planned_stops);
   // Kendi rengi olan nedenler lejantta adıyla gösterilir (kategori renkleri sabit lejantta)
   const colored = [...new Map(data.machines.flatMap((m) => m.downtimes).filter((d) => d.color).map((d) => [d.reason, d])).values()];
 
@@ -46,12 +50,26 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
   };
 
   // Mola katmanı fareyi engellemez; ipucu, imlecin altındaki zamandan durum ve molayı birlikte bulur.
-  const showBand = (e: React.MouseEvent<HTMLDivElement>, segments: TimelineResponse["machines"][number]["segments"]) => {
+  /** Pencere içinde makinenin planı dışında kalan aralıklar (plan aralıkları sıralı gelir). */
+  const offPlan = (plan: { from: string; to: string }[]) => {
+    const out: { from: number; to: number }[] = [];
+    let cursor = start;
+    for (const p of plan) {
+      const a = new Date(p.from).getTime();
+      if (a > cursor) out.push({ from: cursor, to: Math.min(a, end) });
+      cursor = Math.max(cursor, new Date(p.to).getTime());
+    }
+    if (cursor < end) out.push({ from: cursor, to: end });
+    return out.filter((x) => x.to > x.from);
+  };
+
+  const showBand = (e: React.MouseEvent<HTMLDivElement>, m: TimelineResponse["machines"][number]) => {
     const r = e.currentTarget.getBoundingClientRect();
     const t = start + ((e.clientX - r.left) / r.width) * span;
     const at = (from: string, to: string) => new Date(from).getTime() <= t && t < new Date(to).getTime();
-    const s = segments.find((x) => at(x.from, x.to));
-    const b = breaks.find((x) => at(x.from, x.to));
+    const s = m.segments.find((x) => at(x.from, x.to));
+    const b = m.breaks.find((x) => at(x.from, x.to));
+    const planned = m.plan.some((x) => at(x.from, x.to));
     if (!s && !b) return setTip(null);
     const rows: { color?: string; label: string; value: React.ReactNode }[] = s
       ? [
@@ -61,6 +79,7 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
         ]
       : [];
     if (b) rows.push({ color: CATEGORY_META.planned.color, label: "Mola", value: `${b.name} ${time(b.from)}–${time(b.to)}` });
+    if (!planned) rows.push({ label: "Plan dışı", value: "kayıp sayılmaz" });
     show(e, s ? STATE_META[s.state].label : `Mola: ${b!.name}`, rows);
   };
 
@@ -71,7 +90,7 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
           <div key={m.machine_id} className="contents">
             <div className="truncate pt-1 pr-2 text-[12px] text-ink-2">{m.code}</div>
             <div className="relative">
-              <div className="relative h-6 overflow-hidden rounded bg-surface-2" onMouseMove={(e) => showBand(e, m.segments)}>
+              <div className="relative h-6 overflow-hidden rounded bg-surface-2" onMouseMove={(e) => showBand(e, m)}>
                 {m.segments.map((s) => (
                   <div
                     key={s.from}
@@ -79,8 +98,12 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
                     style={{ left: `calc(${pos(s.from)}% + 1px)`, width: `max(1px, calc(${width(s.from, s.to)}% - 2px))`, background: STATE_META[s.state].color }}
                   />
                 ))}
+                {/* Plan dışı zaman: durumların üstünde soluk örtü, fareyi engellemez */}
+                {offPlan(m.plan).map((o) => (
+                  <div key={o.from} className="pointer-events-none absolute inset-y-0" style={{ left: `${((o.from - start) / span) * 100}%`, width: `${((o.to - o.from) / span) * 100}%`, background: OFF_PLAN }} />
+                ))}
                 {/* Vardiya molaları durumların üstünde: taralı, fareyi engellemez */}
-                {breaks.map((b) => (
+                {m.breaks.map((b) => (
                   <div
                     key={b.from}
                     className="pointer-events-none absolute inset-y-0 border-x"
@@ -94,7 +117,13 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
                   <button
                     key={d.id}
                     className="absolute inset-y-0 rounded-full"
-                    style={{ left: `${pos(d.from)}%`, width: `max(4px, ${width(d.from, d.to)}%)`, background: reasonColor(d.category, d.color) }}
+                    style={{
+                      left: `${pos(d.from)}%`,
+                      width: `max(4px, ${width(d.from, d.to)}%)`,
+                      background: reasonColor(d.category, d.color),
+                      // Tamamen plan dışındaki duruş kayıp değildir: soluk
+                      opacity: m.plan.some((p) => p.from < d.to && d.from < p.to) ? 1 : 0.35,
+                    }}
                     onClick={() => onDowntimeClick?.(d.id)}
                     onMouseMove={(e) =>
                       show(e, d.reason ?? "Nedeni girilmedi", [

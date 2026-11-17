@@ -5,7 +5,7 @@ import { CategoryTag, REASON_COLORS, reasonColor } from "../components/state";
 import { Badge, Button, Card, Checkbox, cn, Dialog, ErrorBox, Field, Input, PageHeader, Segmented, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
-import type { DowntimeReason, HierarchyArea, PlantSettings, Product, Rate, ReasonColor, Shift } from "../lib/types";
+import type { DowntimeReason, HierarchyArea, MachineShifts, PlantSettings, Product, Rate, ReasonColor, Shift } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
 type Tab = "products" | "shifts" | "reasons" | "settings";
@@ -162,7 +162,90 @@ function Shifts() {
         </Table>
       )}
       <ShiftDialog shift={edit} onClose={() => setEdit(null)} />
+      <MachineShiftPlan shifts={(shifts.data ?? []).filter((s) => s.is_active)} />
     </Card>
+  );
+}
+
+/**
+ * Makine × vardiya planı. Atanmamış makine bütün aktif vardiyalarda çalışır; tüm kutular işaretlenince
+ * atama kaldırılır (sonradan eklenen vardiyalar da otomatik dahil olur).
+ */
+function MachineShiftPlan({ shifts }: { shifts: Shift[] }) {
+  const qc = useQueryClient();
+  const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
+  const plan = useQuery({ queryKey: ["machine-shifts"], queryFn: () => api<MachineShifts[]>("/api/machine-shifts") });
+  const save = useMutation({
+    mutationFn: ({ machineId, ids }: { machineId: number; ids: number[] | null }) => api(`/api/machine-shifts/${machineId}`, { method: "PUT", json: { shift_ids: ids } }),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
+  const machines = (hierarchy.data ?? []).flatMap((a) => a.lines.flatMap((l) => l.machines.filter((m) => m.is_active).map((m) => ({ ...m, line: l.name }))));
+  const assigned = new Map((plan.data ?? []).map((p) => [p.machine_id, p.shift_ids]));
+  const active = shifts.map((s) => s.id);
+  // Pasif bir vardiyaya atanmış olsa bile aktif vardiyalardan hangilerinde çalıştığı gösterilir
+  const worksIn = (machineId: number) => new Set(assigned.get(machineId) ?? active);
+
+  const toggle = (machineId: number, shiftId: number) => {
+    const set = worksIn(machineId);
+    if (set.has(shiftId)) set.delete(shiftId);
+    else set.add(shiftId);
+    const onActive = active.filter((id) => set.has(id));
+    save.mutate({ machineId, ids: onActive.length === active.length ? null : onActive });
+  };
+
+  if (shifts.length === 0 || machines.length === 0) return null;
+  return (
+    <div className="border-t border-line">
+      <div className="p-4">
+        <h3 className="font-medium">Makine vardiya planı</h3>
+        <p className="mt-1 text-[13px] text-ink-2">
+          Makine yalnızca işaretli vardiyalarda üretim planlı sayılır; diğer vardiyalardaki duruşu kayıp değildir. Varsayılan: bütün vardiyalar.
+          Değişiklik geçmiş raporları da etkiler (raporlar güncel plana göre hesaplanır).
+        </p>
+        {save.error && <div className="mt-3"><ErrorBox error={save.error} /></div>}
+      </div>
+      {hierarchy.isLoading || plan.isLoading ? <Spinner /> : (
+        <Table>
+          <thead>
+            <tr>
+              <th>Makine</th>
+              <th>Hat</th>
+              {shifts.map((s) => <th key={s.id} className="text-center">{s.name}<div className="tabular text-[11px] font-normal text-muted">{s.start_local.slice(0, 5)}–{s.end_local.slice(0, 5)}</div></th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {machines.map((m) => {
+              const set = worksIn(m.id);
+              const count = active.filter((id) => set.has(id)).length;
+              return (
+                <tr key={m.id}>
+                  <td className="font-medium">{m.code}<div className="text-[12px] font-normal text-ink-2">{m.name}</div></td>
+                  <td className="text-ink-2">{m.line}</td>
+                  {shifts.map((s) => {
+                    const on = set.has(s.id);
+                    // Son vardiya kaldırılamaz: hiç çalışmayan makine pasifleştirilir
+                    const last = on && count === 1;
+                    return (
+                      <td key={s.id} className="text-center">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-[var(--accent)] disabled:opacity-40"
+                          checked={on}
+                          disabled={last || save.isPending}
+                          title={last ? "En az bir vardiya seçili olmalı; makine hiç çalışmıyorsa pasifleştirin" : undefined}
+                          aria-label={`${m.code} ${s.name}`}
+                          onChange={() => toggle(m.id, s.id)}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </Table>
+      )}
+    </div>
   );
 }
 

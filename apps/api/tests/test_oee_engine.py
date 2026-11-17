@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mes_api.oee import intervals as iv
-from mes_api.oee.calendar import PlannedStopDef, ShiftDef, planned_windows, shift_instances
+from mes_api.oee.calendar import PlannedStopDef, PlantPlan, ShiftDef, planned_windows, shift_instances
 from mes_api.oee.engine import Downtime, MachineData, OrderRun, compute, periods
 
 IST = ZoneInfo("Europe/Istanbul")   # UTC+3, yaz saati yok
@@ -175,6 +175,24 @@ def test_night_shift_crosses_midnight_with_planned_stop():
     assert (i.start, i.end) == (utc(19), utc(3, day=20))
     assert i.planned_stops == ((utc(23), utc(23, 30)),)
     assert i.named_stops == (("Yemek", utc(23), utc(23, 30)),)
+
+
+def test_plant_plan_per_machine():
+    # Gündüz 08–16 ve Akşam 16–24 (yerel); makine 2 yalnızca gündüz çalışır, makine 1 atamasız (hepsi)
+    evening = ShiftDef(2, "Akşam", time(16), time(0), 127, (PlannedStopDef("Çay", time(20), 15),))
+    inst = shift_instances([DAY_SHIFT, evening], utc(-3 + 24, day=18), utc(21), IST)
+    plan = PlantPlan(inst, {2: frozenset({1})})
+    assert plan.for_machine(1).shift_windows == [(utc(5), utc(21))]
+    assert plan.for_machine(2).shift_windows == [(utc(5), utc(13))]
+    assert plan.for_machine(2).planned_stops == [(utc(9), utc(9, 30))]
+    assert plan.for_machine(3) is plan.for_machine(1)                 # aynı atama → aynı plan
+
+    # Akşam vardiyasındaki 2 saatlik duruş yalnızca iki vardiyada da çalışan makinede kayıptır
+    data = machine(state_intervals=[(utc(5), utc(21))], downtimes=[Downtime(utc(14), utc(16), "unplanned")])
+    all_shifts = compute(data, (utc(5), utc(21)), plan.for_machine(1).shift_windows, plan.for_machine(1).planned_stops, utc(23))
+    day_only = compute(data, (utc(5), utc(21)), plan.for_machine(2).shift_windows, plan.for_machine(2).planned_stops, utc(23))
+    assert all_shifts.unplanned_downtime_seconds == 7200 and day_only.unplanned_downtime_seconds == 0
+    assert day_only.planned_seconds == (480 - 30) * 60
 
 
 def test_days_mask_respected():

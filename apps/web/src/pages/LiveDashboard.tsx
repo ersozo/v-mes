@@ -41,9 +41,11 @@ export function LiveDashboard() {
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile className="col-span-2" hero label="Vardiya OEE" value={pct(live.data?.summary.oee)} meter={live.data?.summary.oee ?? null}
           sub={
-            live.data && live.data.summary.oee === null && live.data.summary.unattributed_count > 0
-              ? `${num(live.data.summary.unattributed_count)} adet iş emri olmadan üretildi; performans ve OEE hesaplanamıyor`
-              : `${num(live.data?.summary.total_count)} adet · ${all.length} makine`
+            live.data && !live.data.summary.on_plan
+              ? "Bu vardiyada planlı üretim yok"
+              : live.data && live.data.summary.oee === null && live.data.summary.unattributed_count > 0
+                ? `${num(live.data.summary.unattributed_count)} adet iş emri olmadan üretildi; performans ve OEE hesaplanamıyor`
+                : `${num(live.data?.summary.total_count)} adet · ${all.length} makine`
           } />
         {(["running", "stopped", "offline"] as const).map((s) => (
           <StatTile
@@ -119,6 +121,7 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
             <div className="text-[12px] text-muted">Vardiya OEE</div>
             <div className="text-xl font-semibold">{pct(oee?.oee)}</div>
             <Meter value={oee?.oee} label={`${machine.name} vardiya OEE`} />
+            {oee && !oee.on_plan && <div className="mt-1 text-[11px] text-muted">Bu vardiyada planlı üretim yok</div>}
             {oee && oee.unattributed_count > 0 && (
               <div className="mt-1 text-[11px] text-muted"
                 title={oee.oee === null

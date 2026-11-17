@@ -94,6 +94,50 @@ def test_downtime_pareto(client, users, scenario):
     assert (r["excluded_count"], r["excluded_seconds"]) == (0, 0)
 
 
+def test_machine_shift_plan(client, admin, users, scenario, isolated_shift, db):
+    mid = scenario["id"]
+    q = f"scope=machine&id={mid}&{WINDOW}"
+    before = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
+    assert before["planned_seconds"] == 420 * 60
+
+    # Başka bir vardiyaya atanan makinenin gündüz vardiyası plan dışıdır
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.shift_definitions (name, start_local, end_local, days_mask, is_active) OUTPUT inserted.id "
+                    "VALUES (%s, '20:00', '21:00', 127, 0)", (unique("Pasif"),))
+        other = cur.fetchone()["id"]
+    db.commit()
+    assert client.put(f"/api/machine-shifts/{mid}", headers=users["operator"], json={"shift_ids": [other]}).status_code == 403
+    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": []}).status_code == 422
+    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [999999]}).status_code == 422
+    r = client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [other, other]})
+    assert r.status_code == 200 and r.json() == {"machine_id": mid, "shift_ids": [other]}
+    assert {"machine_id": mid, "shift_ids": [other]} in client.get("/api/machine-shifts", headers=users["viewer"]).json()
+
+    s = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
+    assert s["planned_seconds"] == 0 and s["oee"] is None and s["unplanned_downtime_seconds"] == 0
+    p = client.get(f"/api/reports/downtime-pareto?{q}", headers=users["viewer"]).json()
+    assert p["total_seconds"] == 0 and p["excluded_count"] == 4
+    t = client.get(f"/api/reports/state-timeline?{q}", headers=users["viewer"]).json()["machines"][0]
+    assert t["plan"] == [] and t["breaks"] == []
+    dts = client.get(f"/api/downtimes?machine_id={mid}", headers=users["viewer"]).json()
+    assert len(dts) == 4 and all(d["off_plan"] for d in dts)
+
+    # Gündüz vardiyasına atanınca varsayılanla aynı sonuç
+    client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [isolated_shift["id"]]})
+    assert client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"] == before
+    t = client.get(f"/api/reports/state-timeline?{q}", headers=users["viewer"]).json()["machines"][0]
+    assert t["plan"] == [{"from": "2026-10-12T05:00:00Z", "to": "2026-10-12T13:00:00Z"}]
+    assert t["breaks"] == [{"name": "Yemek", "from": "2026-10-12T09:00:00Z", "to": "2026-10-12T09:30:00Z"}]
+    assert not any(d["off_plan"] for d in client.get(f"/api/downtimes?machine_id={mid}", headers=users["viewer"]).json())
+
+    # null → atama kaldırılır (bütün vardiyalar)
+    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": None}).json()["shift_ids"] is None
+    assert mid not in {x["machine_id"] for x in client.get("/api/machine-shifts", headers=users["viewer"]).json()}
+    with db.cursor() as cur:
+        cur.execute("DELETE FROM dbo.shift_definitions WHERE id = %s", (other,))
+    db.commit()
+
+
 def test_downtime_pareto_reports_out_of_shift(client, users, scenario, db):
     with db.cursor() as cur:   # vardiya 05:00–13:00 UTC; 13:50–14:00 tamamen, 12:50–13:10 yarısı dışarıda
         cur.execute("INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts) VALUES (%s, %s, %s), (%s, %s, %s)",

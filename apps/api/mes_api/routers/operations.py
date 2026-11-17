@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from mes_api.db import execute, fetch_all, fetch_one
 from mes_api.deps import any_user, can_configure, can_operate, get_db
+from mes_api.oee import intervals as iv
+from mes_api.oee.repository import load_plant_plan
 from mes_api.oee.window import iso, parse_ts, utcnow
 from mes_api.security import TokenUser
 
@@ -219,6 +221,16 @@ def _fmt_downtime(r: dict) -> dict:
             "open": r["end_ts"] is None, "category": r["category"] or "unassigned"}
 
 
+def _fmt_downtimes(conn: pymssql.Connection, rows: list[dict]) -> list[dict]:
+    """off_plan: duruş tamamen makinenin vardiyaları dışında (OEE/Pareto'ya girmez, operatörden neden beklenmez)."""
+    if not rows:
+        return []
+    now = utcnow()
+    plan = load_plant_plan(conn, min(r["start_ts"] for r in rows), max(r["end_ts"] or now for r in rows))
+    return [{**_fmt_downtime(r), "off_plan": not iv.intersect([(r["start_ts"], r["end_ts"] or now)], plan.for_machine(r["machine_id"]).shift_windows)}
+            for r in rows]
+
+
 @router.get("/downtimes", dependencies=[Depends(any_user)])
 def list_downtimes(machine_id: int | None = None, line_id: int | None = None, unassigned: bool = False,
                    from_: str | None = Query(default=None, alias="from"), to: str | None = None,
@@ -240,7 +252,7 @@ def list_downtimes(machine_id: int | None = None, line_id: int | None = None, un
         params.append(parse_ts(to))
     sql = _DOWNTIME_SELECT.replace("SELECT d.id", f"SELECT TOP ({limit}) d.id", 1) + \
         (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY d.start_ts DESC"
-    return [_fmt_downtime(r) for r in fetch_all(conn, sql, tuple(params))]
+    return _fmt_downtimes(conn, fetch_all(conn, sql, tuple(params)))
 
 
 @router.patch("/downtimes/{downtime_id}")
@@ -257,7 +269,7 @@ def assign_downtime(downtime_id: int, body: DowntimeAssign, user: TokenUser = De
                assigned_by = %s, assigned_at = SYSUTCDATETIME()
         WHERE id = %s""", (body.reason_id, body.note, user.id if body.reason_id is not None else None, downtime_id))
     conn.commit()
-    return _fmt_downtime(fetch_one(conn, _DOWNTIME_SELECT + " WHERE d.id = %s", (downtime_id,)))
+    return _fmt_downtimes(conn, [fetch_one(conn, _DOWNTIME_SELECT + " WHERE d.id = %s", (downtime_id,))])[0]
 
 
 # --- Manuel hurda -----------------------------------------------------------------------
@@ -319,9 +331,10 @@ def operator_view(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Makine bulunamadı")
     orders = list_orders(machine_id=machine_id, status_=["running", "paused", "planned"], limit=20, conn=conn)
     since = utcnow() - timedelta(hours=24)
-    downtimes = [_fmt_downtime(r) for r in fetch_all(conn, _DOWNTIME_SELECT + """
+    # Plan dışı duruşlar (makinenin vardiyası yokken) operatörden neden istemez
+    downtimes = [d for d in _fmt_downtimes(conn, fetch_all(conn, _DOWNTIME_SELECT + """
         WHERE d.machine_id = %s AND d.reason_id IS NULL AND (d.end_ts IS NULL OR d.end_ts > %s) ORDER BY d.start_ts DESC""",
-        (machine_id, since))]
+        (machine_id, since))) if not d["off_plan"]]
     return {
         "machine": machine,
         "active_order": next((o for o in orders if o["status"] == "running"), None),

@@ -261,6 +261,44 @@ def delete_shift(shift_id: int, conn: pymssql.Connection = Depends(get_db)) -> R
     return Response(status_code=204)
 
 
+# --- Makine vardiya planı ---------------------------------------------------------------
+
+class MachineShifts(BaseModel):
+    """null → makine bütün aktif vardiyalarda çalışır (varsayılan; sonradan eklenen vardiyalar da dahil)."""
+    shift_ids: list[int] | None
+
+
+class MachineShiftsOut(MachineShifts):
+    machine_id: int
+
+
+@router.get("/machine-shifts", response_model=list[MachineShiftsOut], dependencies=[Depends(any_user)])
+def list_machine_shifts(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
+    """Yalnızca vardiyası özel olarak atanmış makineler; listede olmayan makine bütün vardiyalarda çalışır."""
+    rows = fetch_all(conn, "SELECT machine_id, shift_definition_id FROM dbo.machine_shifts ORDER BY machine_id, shift_definition_id")
+    out: dict[int, list[int]] = {}
+    for r in rows:
+        out.setdefault(r["machine_id"], []).append(r["shift_definition_id"])
+    return [{"machine_id": k, "shift_ids": v} for k, v in out.items()]
+
+
+@router.put("/machine-shifts/{machine_id}", response_model=MachineShiftsOut, dependencies=[Depends(can_configure)])
+def replace_machine_shifts(machine_id: int, body: MachineShifts, conn: pymssql.Connection = Depends(get_db)) -> dict:
+    crud.get_or_404(conn, "machines", machine_id, "id", "Makine")
+    ids = sorted(set(body.shift_ids)) if body.shift_ids is not None else None
+    if ids is not None:
+        if not ids:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "En az bir vardiya seçin; makine hiç çalışmıyorsa pasifleştirin")
+        known = {r["id"] for r in fetch_all(conn, f"SELECT id FROM dbo.shift_definitions WHERE id IN ({', '.join(map(str, ids))})")}
+        if missing := [i for i in ids if i not in known]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Vardiya bulunamadı: {', '.join(map(str, missing))}")
+    execute(conn, "DELETE FROM dbo.machine_shifts WHERE machine_id = %s", (machine_id,))
+    for shift_id in ids or []:
+        execute(conn, "INSERT INTO dbo.machine_shifts (machine_id, shift_definition_id) VALUES (%s, %s)", (machine_id, shift_id))
+    conn.commit()
+    return {"machine_id": machine_id, "shift_ids": ids}
+
+
 # --- Fabrika ayarları ----------------------------------------------------------------
 
 def _validate_timezone(v: str) -> str:

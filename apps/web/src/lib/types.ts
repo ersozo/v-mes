@@ -192,7 +192,17 @@ export interface TimelineDowntime {
 
 export interface TimelineResponse {
   window: Window;
-  machines: { machine_id: number; code: string; name: string; segments: TimelineSegment[]; downtimes: TimelineDowntime[] }[];
+  machines: {
+    machine_id: number;
+    code: string;
+    name: string;
+    segments: TimelineSegment[];
+    downtimes: TimelineDowntime[];
+    /** Makinenin vardiyası olan (planlı) zaman; dışı "plan dışı" */
+    plan: { from: string; to: string }[];
+    /** Yalnızca makinenin vardiyalarının molaları */
+    breaks: { name: string; from: string; to: string }[];
+  }[];
   shifts: { label: string; from: string; to: string; planned_stops: { name: string; from: string; to: string }[] }[];
 }
 
@@ -217,7 +227,8 @@ export interface StationsResponse {
 
 export interface LiveOee {
   window: Window;
-  summary: Pick<OeeMetrics, "availability" | "performance" | "quality" | "oee" | "total_count" | "planned_seconds" | "run_seconds" | "unattributed_count">;
+  /** on_plan: bu vardiyada (pencerede) makine(ler)in planlı üretimi var mı */
+  summary: Pick<OeeMetrics, "availability" | "performance" | "quality" | "oee" | "total_count" | "planned_seconds" | "run_seconds" | "unattributed_count"> & { on_plan: boolean };
   machines: (LiveOee["summary"] & { machine_id: number; code: string; scrap_count: number })[];
 }
 
@@ -264,6 +275,14 @@ export interface Downtime {
   assigned_by: string | null;
   assigned_at: string | null;
   open: boolean;
+  /** Tamamen makinenin vardiyaları dışında: OEE/Pareto'ya girmez, neden beklenmez */
+  off_plan: boolean;
+}
+
+/** Vardiyası özel atanmış makine; listede olmayan makine bütün aktif vardiyalarda çalışır */
+export interface MachineShifts {
+  machine_id: number;
+  shift_ids: number[] | null;
 }
 
 export interface DowntimeReason {
