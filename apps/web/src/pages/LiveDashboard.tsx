@@ -124,7 +124,7 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
                 title={oee.oee === null
                   ? "Bu vardiyada iş emri olmadan üretim yapıldı; ideal hız bilinmediği için performans hesaplanamıyor."
                   : "Bu vardiyada iş emri olmadan üretim yapıldı; o dilim performans hesabına katılmadı."}>
-                İş emrisiz üretim var
+                İş emirsiz üretim var
               </div>
             )}
           </div>

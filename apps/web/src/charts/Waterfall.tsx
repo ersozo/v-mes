@@ -17,7 +17,7 @@ export const WATERFALL_TYPES: ChartType<WaterfallType>[] = [
 const TOTAL = "var(--series-1)";
 const LOSS = "var(--series-2)";
 const UNKNOWN = "color-mix(in oklab, var(--muted) 45%, var(--surface))";
-const UNKNOWN_STEP = "İş emrisiz çalışma";
+const UNKNOWN_STEP = "İş emirsiz çalışma";
 
 /** Yalnızca şelale görünümünde; yığılmış ve halka kendi değer listesini gösterir. */
 function waterfallLegend(withUnknown: boolean) {
@@ -30,7 +30,7 @@ const STEP_COLOR = { total: TOTAL, loss: LOSS, unknown: UNKNOWN };
 
 interface Step {
   name: string;
-  /** unknown: iş emrisiz üretim dilimi — kayıp değil, performans hesabı dışında */
+  /** unknown: iş emirsiz üretim dilimi — kayıp değil, performans hesabı dışında */
   kind: "total" | "loss" | "unknown";
   value: number;
   base: number;
@@ -92,7 +92,7 @@ interface Part {
   color: string;
 }
 
-/** Planlı sürenin dağılımı: tam verimli + üç kayıp (+ varsa iş emrisiz çalışma); toplamı planlı süre. */
+/** Planlı sürenin dağılımı: tam verimli + üç kayıp (+ varsa iş emirsiz çalışma); toplamı planlı süre. */
 function lossParts(steps: Step[]): Part[] {
   const value = (name: string) => steps.find((s) => s.name === name)?.value ?? 0;
   const parts = [

@@ -86,7 +86,7 @@ def test_open_downtime_and_future_are_clipped_to_now():
 
 
 def test_without_order_performance_is_unknown():
-    # Planlı dilimler: 05:00–09:00, 09:30–10:00, 10:30–13:00; hepsinde iş emrisiz üretim var
+    # Planlı dilimler: 05:00–09:00, 09:30–10:00, 10:30–13:00; hepsinde iş emirsiz üretim var
     buckets = {utc(5, 30): 600, utc(9, 40): 10, utc(11): 10}
     for orders in ([], [OrderRun(utc(5), None, product_id=8)]):        # 8: ideal çevrim tanımsız
         r = run(machine(order_runs=orders, total_buckets=buckets))
@@ -98,7 +98,7 @@ def test_without_order_performance_is_unknown():
 
 
 def test_late_order_start_excludes_only_the_unknown_slice():
-    # İş emri 06:00'da başlatıldı; 05:00–06:00 arasında 60 adet iş emrisiz üretildi
+    # İş emri 06:00'da başlatıldı; 05:00–06:00 arasında 60 adet iş emirsiz üretildi
     data = machine(total_buckets={utc(5, 30): 60, utc(7, 30): 600}, order_runs=[OrderRun(utc(6), None, product_id=7)])
     r = run(data)
     assert r.run_seconds == 360 * 60
@@ -114,7 +114,7 @@ def test_late_order_start_excludes_only_the_unknown_slice():
 
 
 def test_idle_time_without_order_is_still_a_speed_loss():
-    # İş emri 10:30'da başladı; öncesinde iş emrisiz ama üretimsiz çalışma → hız kaybı (paydada kalır)
+    # İş emri 10:30'da başladı; öncesinde iş emirsiz ama üretimsiz çalışma → hız kaybı (paydada kalır)
     data = machine(total_buckets={utc(11): 100}, scrap_buckets={}, order_runs=[OrderRun(utc(10, 30), None, product_id=7)])
     r = run(data)
     assert r.unattributed_count == 0 and r.unattributed_run_seconds == 0

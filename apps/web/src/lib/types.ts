@@ -93,7 +93,7 @@ export interface HierarchyArea extends Area {
 
 export interface Losses {
   availability_seconds: number;
-  /** İş emrisiz üretilen adetlerin dilimindeki çalışma süresi; hızı bilinmediği için performansa girmez */
+  /** İş emirsiz üretilen adetlerin dilimindeki çalışma süresi; hızı bilinmediği için performansa girmez */
   unattributed_seconds: number;
   performance_seconds: number | null;
   quality_seconds: number | null;

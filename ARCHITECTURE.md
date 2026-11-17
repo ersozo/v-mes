@@ -261,7 +261,7 @@ OEE               = A × P × Q
 - Hiç üretim yoksa Quality tanımsızdır (`null`) ama OEE sıfırdır (P = 0).
 - P > 1 çıkarsa değer raporlanır ve uyarı gösterilir; kırpılmaz.
 - **Toplama** (hat/alan/fabrika, çok dönemli özet) süre ve adetlerin toplanmasıyla yapılır; makine oranlarının ortalaması alınmaz.
-- **Kayıplar** (saniye): planlı süre → çalışma (kullanılabilirlik kaybı) → [iş emrisiz çalışma (`unattributed_seconds`, kayıp değil)] → net çalışma = Σ ideal × toplam (performans kaybı) → tam verimli = Σ ideal × iyi (kalite kaybı).
+- **Kayıplar** (saniye): planlı süre → çalışma (kullanılabilirlik kaybı) → [iş emirsiz çalışma (`unattributed_seconds`, kayıp değil)] → net çalışma = Σ ideal × toplam (performans kaybı) → tam verimli = Σ ideal × iyi (kalite kaybı).
 - **Dönemler** (`group_by`: hour, shift, day, week) fabrika yerel saatine göre ve yaz saati geçişlerine dayanıklı hesaplanır (yaz saati bitiş günü 25 saat).
 - Hesaplar `apps/api` içindeki tek bir OEE modülünde yapılır; aynı fonksiyon hem rapor endpoint'lerini hem canlı vardiya özetini besler. Birim testleri sayaç sıfırlanması, gece yarısını aşan vardiya, iş emri değişimi ve veri boşluğu senaryolarını kapsar.
 
