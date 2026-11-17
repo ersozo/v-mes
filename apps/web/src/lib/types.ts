@@ -316,6 +316,8 @@ export interface UserRow {
   is_active: boolean;
   created_at: string;
   last_login_at: string | null;
+  /** Duruş ataması, hurda, iş emri vb. kaydı var → silinemez, pasifleştirilir */
+  has_history: boolean;
 }
 
 export interface FlowDiff {

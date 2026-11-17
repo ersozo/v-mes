@@ -68,6 +68,22 @@ def test_deactivated_user_cannot_login_or_refresh(client, admin):
     client.cookies.clear()
 
 
+def test_delete_user_only_without_history(client, admin, db):
+    fresh = client.post("/api/users", headers=admin, json={"username": unique("tmp"), "role": "viewer", "password": "Passw0rdTest"}).json()
+    used = client.post("/api/users", headers=admin, json={"username": unique("opr"), "role": "operator", "password": "Passw0rdTest"}).json()
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.production_orders (order_no, product_id, machine_id, target_qty, created_by) "
+                    "SELECT TOP 1 %s, p.id, m.id, 10, %s FROM dbo.products p CROSS JOIN dbo.machines m", (unique("IE"), used["id"]))
+    db.commit()
+    rows = {u["id"]: u for u in client.get("/api/users", headers=admin).json()}
+    assert rows[fresh["id"]]["has_history"] is False and rows[used["id"]]["has_history"] is True
+
+    r = client.delete(f"/api/users/{used['id']}", headers=admin)
+    assert r.status_code == 409 and "pasifleştirin" in r.json()["detail"]
+    assert client.delete(f"/api/users/{fresh['id']}", headers=admin).status_code == 204
+    assert fresh["id"] not in {u["id"] for u in client.get("/api/users", headers=admin).json()}
+
+
 def test_password_policy(client, admin):
     r = client.post("/api/users", headers=admin, json={"username": unique("weak"), "role": "viewer", "password": "short"})
     assert r.status_code == 422

@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
-import { ROLE_LABEL, type Role } from "../lib/auth";
+import { ROLE_LABEL, type Role, useAuth } from "../lib/auth";
 import { dateTime } from "../lib/format";
 import type { UserRow } from "../lib/types";
 
 export function UsersPage() {
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<UserRow[]>("/api/users") });
   const [edit, setEdit] = useState<UserRow | "new" | null>(null);
+  const [remove, setRemove] = useState<UserRow | null>(null);
+  const me = useAuth().user;
   return (
     <div className="mx-auto max-w-[1100px]">
       <PageHeader title="Kullanıcılar" actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEdit("new")}>Kullanıcı ekle</Button>} />
@@ -25,7 +27,17 @@ export function UsersPage() {
                   <td>{ROLE_LABEL[u.role]}</td>
                   <td>{u.is_active ? <Badge tone="good">Aktif</Badge> : <Badge>Pasif</Badge>}</td>
                   <td className="tabular text-ink-2">{u.last_login_at ? dateTime(u.last_login_at) : "—"}</td>
-                  <td className="text-right"><Button size="sm" onClick={() => setEdit(u)}>Düzenle</Button></td>
+                  <td className="text-right">
+                    <div className="inline-flex gap-2">
+                      <Button size="sm" onClick={() => setEdit(u)}>Düzenle</Button>
+                      {/* Pasif buton title göstermez; açıklama sarmalayıcıda */}
+                      <span title={u.id === me?.id ? "Kendi hesabınızı silemezsiniz" : u.has_history ? "Bu kullanıcının geçmiş kayıtları var; silmek yerine pasifleştirin" : undefined}>
+                        <Button size="sm" variant="danger" icon={<Trash2 className="size-4" />} disabled={u.has_history || u.id === me?.id} onClick={() => setRemove(u)} aria-label={`${u.username} kullanıcısını sil`}>
+                          Sil
+                        </Button>
+                      </span>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -33,7 +45,28 @@ export function UsersPage() {
         )}
       </Card>
       <UserDialog user={edit} onClose={() => setEdit(null)} />
+      <DeleteUserDialog user={remove} onClose={() => setRemove(null)} />
     </div>
+  );
+}
+
+function DeleteUserDialog({ user, onClose }: { user: UserRow | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const del = useMutation({
+    mutationFn: () => api(`/api/users/${user!.id}`, { method: "DELETE" }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["users"] }); onClose(); },
+  });
+  useEffect(() => del.reset(), [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Dialog open={!!user} onClose={onClose} title="Kullanıcıyı sil"
+      footer={<><Button variant="ghost" onClick={onClose}>Vazgeç</Button><Button variant="danger" loading={del.isPending} onClick={() => del.mutate()}>Sil</Button></>}>
+      {del.error && <ErrorBox error={del.error} />}
+      {user && (
+        <p className="text-ink-2">
+          <span className="font-medium text-ink">{user.username}</span>{user.display_name ? ` (${user.display_name})` : ""} kalıcı olarak silinecek. Bu işlem geri alınamaz.
+        </p>
+      )}
+    </Dialog>
   );
 }
 

@@ -17,6 +17,14 @@ router = APIRouter(prefix="/api/users", tags=["users"], dependencies=[Depends(ad
 
 Role = Literal["admin", "engineer", "operator", "viewer"]
 _COLUMNS = "id, username, display_name, role, is_active, created_at, last_login_at"
+# Kullanıcıya iz bırakan kayıtlar (yabancı anahtarlar). Bunlardan biri varsa kullanıcı silinemez, pasifleştirilir.
+_HISTORY = """CAST(CASE WHEN
+    EXISTS (SELECT 1 FROM dbo.downtime_logs WHERE assigned_by = u.id)
+    OR EXISTS (SELECT 1 FROM dbo.manual_scrap_entries WHERE entered_by = u.id)
+    OR EXISTS (SELECT 1 FROM dbo.production_orders WHERE created_by = u.id)
+    OR EXISTS (SELECT 1 FROM dbo.machine_plc_configs WHERE updated_by = u.id)
+    OR EXISTS (SELECT 1 FROM dbo.flow_deployments WHERE deployed_by = u.id)
+    THEN 1 ELSE 0 END AS bit) AS has_history"""
 
 
 class UserOut(BaseModel):
@@ -27,6 +35,7 @@ class UserOut(BaseModel):
     is_active: bool
     created_at: UtcDatetime
     last_login_at: UtcDatetime | None
+    has_history: bool = False
 
 
 class UserCreate(BaseModel):
@@ -57,7 +66,7 @@ class UserUpdate(BaseModel):
 
 
 def _get(conn: pymssql.Connection, user_id: int) -> dict:
-    row = fetch_one(conn, f"SELECT {_COLUMNS} FROM dbo.users WHERE id = %s", (user_id,))
+    row = fetch_one(conn, f"SELECT {_COLUMNS}, {_HISTORY} FROM dbo.users u WHERE id = %s", (user_id,))
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Kullanıcı bulunamadı")
     return row
@@ -65,7 +74,7 @@ def _get(conn: pymssql.Connection, user_id: int) -> dict:
 
 @router.get("", response_model=list[UserOut])
 def list_users(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
-    return fetch_all(conn, f"SELECT {_COLUMNS} FROM dbo.users ORDER BY username")
+    return fetch_all(conn, f"SELECT {_COLUMNS}, {_HISTORY} FROM dbo.users u ORDER BY username")
 
 
 @router.post("", response_model=UserOut, status_code=201)
@@ -105,8 +114,9 @@ def update_user(user_id: int, body: UserUpdate, me: TokenUser = Depends(admin_on
 def delete_user(user_id: int, me: TokenUser = Depends(admin_only), conn: pymssql.Connection = Depends(get_db)) -> Response:
     if user_id == me.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "Kendi hesabınızı silemezsiniz")
-    _get(conn, user_id)
-    # Geçmiş kayıtlarda (atamalar, deploy'lar) referansı olan kullanıcı silinemez → pasifleştirin
+    if _get(conn, user_id)["has_history"]:
+        # Geçmiş kayıtlarda (atamalar, deploy'lar) referansı olan kullanıcı silinemez → pasifleştirin
+        raise HTTPException(status.HTTP_409_CONFLICT, "Bu kullanıcının geçmiş kayıtları var; silmek yerine pasifleştirin")
     execute(conn, "DELETE FROM dbo.users WHERE id = %s", (user_id,))
     _ensure_an_admin_remains(conn)
     conn.commit()
