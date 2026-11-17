@@ -248,7 +248,7 @@ Planlı Süre       = Vardiya süresi − planlı duruş tanımları − "planne
 Çalışma Süresi    = Planlı Süre − plansız duruşlar (unplanned + changeover + nedeni atanmamış)
 
 Availability (A)  = Çalışma Süresi / Planlı Süre
-Performance  (P)  = Σ (ideal_cycle_seconds × adet) / Çalışma Süresi      # ürün değişimlerine göre parça parça
+Performance  (P)  = Σ (ideal_cycle_seconds × adet) / (Çalışma Süresi − hızı bilinmeyen çalışma)   # ürün değişimlerine göre parça parça
 Quality      (Q)  = İyi Adet / Toplam Adet,   İyi Adet = Toplam − Hurda
 OEE               = A × P × Q
 ```
@@ -257,11 +257,11 @@ OEE               = A × P × Q
 - **Nedeni atanmamış duruşlar** plansız sayılır (operatör neden atayana kadar). Operatör "planned" kategorili bir neden atarsa o süre planlı süreden düşülür.
 - **Verisiz süre** (vardiya içinde hiç durum aralığı olmayan zaman; ör. ingestion veya edge kapalıyken) makineye ne kayıp ne kazanç yazılır: planlı süreden düşülür, `no_data_seconds` olarak raporlanır ve uyarı üretilir.
 - **Adetler** yalnızca `counter_deltas_1m` toplamından gelir (bkz. §6.3). Dakika kovası, başlangıcı planlı sürede ise OEE'ye dahildir; planlı süre dışındaki üretim `off_plan_count` olarak ayrıca raporlanır. Hurda: `scrap_source = 'plc'` ise sayaç farkı, `manual` ise `manual_scrap_entries` toplamı (toplam adetle sınırlı).
-- **İdeal çevrim süresi**, ilgili dakikada makinede çalışan iş emrinin (`production_order_runs`) ürününe göre `product_machine_rates` tablosundan alınır. İş emri olmadan veya çevrim süresi tanımsız üretilen adet varsa (`unattributed_count`) Performance ve OEE `null` döner ve uyarı üretilir (sessizce 0 veya 1 yazılmaz).
+- **İdeal çevrim süresi**, ilgili dakikada makinede çalışan iş emrinin (`production_order_runs`) ürününe göre `product_machine_rates` tablosundan alınır. İş emri olmadan veya çevrim süresi tanımsız üretilen adetler (`unattributed_count`) performansa girmez; üretildikleri "hızı bilinmeyen" dilimin (iş emri/çevrim süresi olmayan kesintisiz planlı süre) çalışma süresi de paydan düşülür (`unattributed_run_seconds`) ve uyarı üretilir. Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez. Hızı bilinmeyen ama üretimsiz dilim paydada kalır (hız kaybıdır). Bütün çalışma süresi hızı bilinmeyen dilimdeyse Performance ve OEE `null` döner (sessizce 0 veya 1 yazılmaz). Kalite bütün adetlerle hesaplanır.
 - Hiç üretim yoksa Quality tanımsızdır (`null`) ama OEE sıfırdır (P = 0).
 - P > 1 çıkarsa değer raporlanır ve uyarı gösterilir; kırpılmaz.
 - **Toplama** (hat/alan/fabrika, çok dönemli özet) süre ve adetlerin toplanmasıyla yapılır; makine oranlarının ortalaması alınmaz.
-- **Kayıplar** (saniye): planlı süre → çalışma (kullanılabilirlik kaybı) → net çalışma = Σ ideal × toplam (performans kaybı) → tam verimli = Σ ideal × iyi (kalite kaybı).
+- **Kayıplar** (saniye): planlı süre → çalışma (kullanılabilirlik kaybı) → [iş emrisiz çalışma (`unattributed_seconds`, kayıp değil)] → net çalışma = Σ ideal × toplam (performans kaybı) → tam verimli = Σ ideal × iyi (kalite kaybı).
 - **Dönemler** (`group_by`: hour, shift, day, week) fabrika yerel saatine göre ve yaz saati geçişlerine dayanıklı hesaplanır (yaz saati bitiş günü 25 saat).
 - Hesaplar `apps/api` içindeki tek bir OEE modülünde yapılır; aynı fonksiyon hem rapor endpoint'lerini hem canlı vardiya özetini besler. Birim testleri sayaç sıfırlanması, gece yarısını aşan vardiya, iş emri değişimi ve veri boşluğu senaryolarını kapsar.
 

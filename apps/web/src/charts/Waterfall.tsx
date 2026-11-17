@@ -16,15 +16,22 @@ export const WATERFALL_TYPES: ChartType<WaterfallType>[] = [
 
 const TOTAL = "var(--series-1)";
 const LOSS = "var(--series-2)";
+const UNKNOWN = "color-mix(in oklab, var(--muted) 45%, var(--surface))";
+const UNKNOWN_STEP = "İş emrisiz çalışma";
 
 /** Yalnızca şelale görünümünde; yığılmış ve halka kendi değer listesini gösterir. */
-export const waterfallLegend = (
-  <Legend items={[{ color: TOTAL, label: "Süre", shape: "square" }, { color: LOSS, label: "Kayıp", shape: "square" }]} />
-);
+function waterfallLegend(withUnknown: boolean) {
+  const items = [{ color: TOTAL, label: "Süre", shape: "square" as const }, { color: LOSS, label: "Kayıp", shape: "square" as const }];
+  if (withUnknown) items.push({ color: UNKNOWN, label: "Hızı bilinmeyen", shape: "square" as const });
+  return <Legend items={items} />;
+}
+
+const STEP_COLOR = { total: TOTAL, loss: LOSS, unknown: UNKNOWN };
 
 interface Step {
   name: string;
-  kind: "total" | "loss";
+  /** unknown: iş emrisiz üretim dilimi — kayıp değil, performans hesabı dışında */
+  kind: "total" | "loss" | "unknown";
   value: number;
   base: number;
   share: number;
@@ -35,12 +42,14 @@ export function lossSteps(m: OeeMetrics): Step[] | null {
   if (m.planned_seconds <= 0 || l.performance_seconds === null || l.quality_seconds === null || l.fully_productive_seconds === null) return null;
   const P = m.planned_seconds;
   const run = m.run_seconds;
-  const net = run - Math.max(l.performance_seconds, 0);
+  const unknown = l.unattributed_seconds;
+  const net = run - unknown - Math.max(l.performance_seconds, 0);
   const full = l.fully_productive_seconds;
   return [
     { name: "Planlı süre", kind: "total", value: P, base: 0, share: 1 },
     { name: "Duruş kaybı", kind: "loss", value: l.availability_seconds, base: run, share: l.availability_seconds / P },
     { name: "Çalışma", kind: "total", value: run, base: 0, share: run / P },
+    ...(unknown > 0 ? [{ name: UNKNOWN_STEP, kind: "unknown" as const, value: unknown, base: run - unknown, share: unknown / P }] : []),
     { name: "Hız kaybı", kind: "loss", value: Math.max(l.performance_seconds, 0), base: net, share: Math.max(l.performance_seconds, 0) / P },
     { name: "Net çalışma", kind: "total", value: net, base: 0, share: net / P },
     { name: "Kalite kaybı", kind: "loss", value: l.quality_seconds, base: full, share: l.quality_seconds / P },
@@ -83,14 +92,17 @@ interface Part {
   color: string;
 }
 
-/** Planlı sürenin dağılımı: tam verimli + üç kayıp (toplamı planlı süre). */
+/** Planlı sürenin dağılımı: tam verimli + üç kayıp (+ varsa iş emrisiz çalışma); toplamı planlı süre. */
 function lossParts(steps: Step[]): Part[] {
-  return [
-    { name: "Tam verimli", value: steps[6]!.value, color: TOTAL },
-    { name: "Duruş kaybı", value: steps[1]!.value, color: LOSS },
-    { name: "Hız kaybı", value: steps[3]!.value, color: "color-mix(in oklab, var(--series-2) 70%, var(--surface))" },
-    { name: "Kalite kaybı", value: steps[5]!.value, color: "color-mix(in oklab, var(--series-2) 45%, var(--surface))" },
+  const value = (name: string) => steps.find((s) => s.name === name)?.value ?? 0;
+  const parts = [
+    { name: "Tam verimli", value: value("Tam verimli"), color: TOTAL },
+    { name: "Duruş kaybı", value: value("Duruş kaybı"), color: LOSS },
+    { name: "Hız kaybı", value: value("Hız kaybı"), color: "color-mix(in oklab, var(--series-2) 70%, var(--surface))" },
+    { name: "Kalite kaybı", value: value("Kalite kaybı"), color: "color-mix(in oklab, var(--series-2) 45%, var(--surface))" },
   ];
+  if (value(UNKNOWN_STEP) > 0) parts.push({ name: UNKNOWN_STEP, value: value(UNKNOWN_STEP), color: UNKNOWN });
+  return parts;
 }
 
 function PartList({ parts, total, className }: { parts: Part[]; total: number; className?: string }) {
@@ -124,7 +136,7 @@ export function WaterfallTable({ metrics }: { metrics: OeeMetrics }) {
       <tbody className="tabular">
         {steps.map((s) => (
           <tr key={s.name}>
-            <td className={s.kind === "total" ? "font-medium" : "pl-6 text-ink-2"}>{s.kind === "loss" ? `− ${s.name}` : s.name}</td>
+            <td className={s.kind === "total" ? "font-medium" : "pl-6 text-ink-2"}>{s.kind === "total" ? s.name : `− ${s.name}`}</td>
             <td className="text-right">{duration(s.value)}</td>
             <td className="text-right">{pct(s.share)}</td>
           </tr>
@@ -168,7 +180,7 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
 
   if (type === "donut") {
     // Tam verimli süre / planlı süre = OEE → ortada OEE
-    const oee = metrics.oee ?? steps[6]!.value / total;
+    const oee = metrics.oee ?? steps[steps.length - 1]!.value / total;
     return (
       <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-4 px-3 py-4">
         <div className="relative size-[200px] shrink-0">
@@ -200,7 +212,7 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
   const angled = width > 0 && width / steps.length < MIN_CATEGORY_PX;
   return (
     <div ref={box}>
-      <div className="px-2 pb-1">{waterfallLegend}</div>
+      <div className="px-2 pb-1">{waterfallLegend(steps.some((s) => s.kind === "unknown"))}</div>
       <ResponsiveContainer width="100%" height={angled ? 320 : 300}>
         <BarChart data={steps} margin={{ top: 24, right: 12, bottom: 4, left: 4 }} barCategoryGap="22%">
           <CartesianGrid {...gridProps} />
@@ -218,7 +230,7 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
           <Bar dataKey="base" stackId="w" fill="transparent" isAnimationActive={false} />
           <Bar dataKey="value" stackId="w" maxBarSize={56} radius={[4, 4, 0, 0]} isAnimationActive={false}>
             {steps.map((s) => (
-              <Cell key={s.name} fill={s.kind === "total" ? TOTAL : LOSS} />
+              <Cell key={s.name} fill={STEP_COLOR[s.kind]} />
             ))}
             <LabelList dataKey="share" position="top" formatter={(v: unknown) => pct(v as number, 0)} fill="var(--ink-2)" fontSize={11} />
           </Bar>

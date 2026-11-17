@@ -5,7 +5,8 @@ Tanımlar (bir makine, bir zaman penceresi için):
     Planlı süre      = vardiya süresi − planlı duruş tanımları − "planned" kategorili duruşlar − verisiz süre
     Çalışma süresi   = planlı süre − plansız duruşlar (unplanned + changeover + nedeni atanmamış)
     A = çalışma / planlı
-    P = Σ(ideal çevrim × adet) / çalışma       (adet, o anda çalışan iş emrinin ürününe göre)
+    P = Σ(ideal çevrim × adet) / (çalışma − hızı bilinmeyen çalışma)
+        (ideal çevrim, o anda çalışan iş emrinin ürününe göre)
     Q = iyi / toplam
     OEE = A × P × Q
 
@@ -13,6 +14,10 @@ Tanımlar (bir makine, bir zaman penceresi için):
 - Verisiz süre (hiç durum aralığı olmayan zaman, ör. ingestion kapalıyken) makineye ne kayıp ne
   kazanç yazılır; planlı süreden düşülür ve ayrıca raporlanır.
 - Planlı süre dışında üretilen adetler OEE'ye girmez; ``off_plan_count`` olarak raporlanır.
+- İş emri veya ideal çevrim süresi olmadan üretilen adetler (``unattributed_count``) performansa girmez;
+  üretildikleri "hızı bilinmeyen" dilimin çalışma süresi de P'nin paydasından düşülür
+  (``unattributed_run_seconds``). Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez.
+  Hızı bilinmeyen ama üretim olmayan dilim paydada kalır: ne üretilirse üretilsin hız kaybıdır.
 - Toplama (hat/alan/fabrika veya çok dönemli özet) süre ve adetlerin toplanmasıyla yapılır,
   oranların ortalaması alınmaz.
 """
@@ -84,6 +89,7 @@ class OeeResult:
     scrap_count: int = 0
     off_plan_count: int = 0
     unattributed_count: int = 0                         # iş emri/çevrim süresi olmayan adet
+    unattributed_run_seconds: float = 0.0               # bu adetlerin üretildiği dilimlerin çalışma süresi
     ideal_output_seconds: float = 0.0                   # Σ ideal × toplam adet (atanabilenler)
     ideal_good_seconds: float = 0.0                     # Σ ideal × iyi adet
     machine_count: int = 1
@@ -98,10 +104,14 @@ class OeeResult:
         return self.run_seconds / self.planned_seconds if self.planned_seconds > 0 else None
 
     @property
+    def attributed_run_seconds(self) -> float:
+        return self.run_seconds - self.unattributed_run_seconds
+
+    @property
     def performance(self) -> float | None:
-        if self.run_seconds <= 0 or self.unattributed_count > 0:
+        if self.attributed_run_seconds <= 0:
             return None
-        return self.ideal_output_seconds / self.run_seconds
+        return self.ideal_output_seconds / self.attributed_run_seconds
 
     @property
     def quality(self) -> float | None:
@@ -124,7 +134,13 @@ class OeeResult:
     def as_dict(self) -> dict:
         warnings = []
         if self.unattributed_count:
-            warnings.append(f"{self.unattributed_count} adet iş emri veya ideal çevrim süresi olmadan üretildi; performans hesaplanamadı")
+            prefix = f"{self.unattributed_count} adet iş emri veya ideal çevrim süresi olmadan üretildi"
+            if self.performance is None:
+                warnings.append(f"{prefix}; performans hesaplanamadı")
+            elif self.unattributed_run_seconds > 0:
+                warnings.append(f"{prefix}; performans bu {duration_text(self.unattributed_run_seconds)} hariç hesaplandı")
+            else:
+                warnings.append(f"{prefix}; bu adetler performansa katılmadı")
         if self.performance is not None and self.performance > 1.0:
             warnings.append("Performans %100'ün üzerinde: ideal çevrim süresi gerçekten kısa olabilir")
         if self.no_data_seconds > 0:
@@ -150,10 +166,11 @@ class OeeResult:
             "scrap_count": self.scrap_count,
             "off_plan_count": self.off_plan_count,
             "unattributed_count": self.unattributed_count,
-            # Kayıplar (saniye): planlı → çalışma → net (ideal × toplam) → tam verimli (ideal × iyi)
+            # Kayıplar (saniye): planlı → çalışma → (− hızı bilinmeyen) → net (ideal × toplam) → tam verimli (ideal × iyi)
             "losses": {
                 "availability_seconds": round(self.planned_seconds - self.run_seconds),
-                "performance_seconds": round(self.run_seconds - self.ideal_output_seconds) if self.performance is not None else None,
+                "unattributed_seconds": round(self.unattributed_run_seconds),
+                "performance_seconds": round(self.attributed_run_seconds - self.ideal_output_seconds) if self.performance is not None else None,
                 "quality_seconds": round(self.ideal_output_seconds - self.ideal_good_seconds) if self.performance is not None else None,
                 "fully_productive_seconds": round(self.ideal_good_seconds) if self.performance is not None else None,
             },
@@ -207,6 +224,7 @@ def compute(
     changeover = loss(lambda d: d.category == "changeover")
     unassigned = loss(lambda d: d.category is None)
     all_losses = iv.union(unplanned, changeover, unassigned)
+    running = iv.subtract(planned, all_losses)
 
     r = OeeResult(
         shift_seconds=iv.total_seconds(shift_time),
@@ -216,11 +234,13 @@ def compute(
         unplanned_downtime_seconds=iv.total_seconds(unplanned),
         changeover_seconds=iv.total_seconds(changeover),
         unassigned_downtime_seconds=iv.total_seconds(unassigned),
-        run_seconds=iv.total_seconds(iv.subtract(planned, all_losses)),
+        run_seconds=iv.total_seconds(running),
     )
 
     # Adetler: dakika kovası, başlangıcı planlı sürede ise OEE'ye dahildir.
     runs = sorted(data.order_runs, key=lambda o: o.start)
+    known = iv.normalize((o.start, o.end or now) for o in runs if o.product_id in data.ideal_cycle_by_product)
+    unattributed_at: list[datetime] = []
 
     def ideal_at(t: datetime) -> float | None:
         for o in runs:
@@ -236,6 +256,7 @@ def compute(
         ideal = ideal_at(bucket)
         if ideal is None:
             r.unattributed_count += count
+            unattributed_at.append(bucket)
         else:
             r.ideal_output_seconds += ideal * count
 
@@ -244,9 +265,21 @@ def compute(
         if iv.contains(planned, ts):
             r.scrap_count += qty
             scrap_ideal_seconds += (ideal_at(ts) or 0.0) * qty
+    # Hızı bilinmeyen dilim (iş emri/ideal çevrim olmayan kesintisiz planlı süre) içinde adet varsa,
+    # o dilimin çalışma süresi P'nin paydasından düşülür.
+    if unattributed_at:
+        excluded = [seg for seg in iv.subtract(planned, known) if _any_between(unattributed_at, *seg)]
+        r.unattributed_run_seconds = iv.total_seconds(iv.intersect(running, excluded))
+
     r.scrap_count = min(r.scrap_count, r.total_count)
     r.ideal_good_seconds = max(r.ideal_output_seconds - scrap_ideal_seconds, 0.0)
     return r
+
+
+def _any_between(times: list[datetime], start: datetime, end: datetime) -> bool:
+    """``times`` sıralı olmalı."""
+    i = bisect_left(times, start)
+    return i < len(times) and times[i] < end
 
 
 @dataclass

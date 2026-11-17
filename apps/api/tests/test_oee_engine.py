@@ -65,7 +65,7 @@ def test_full_day_hand_calculated():
     assert r.quality == pytest.approx(570 / 600)
     assert r.oee == pytest.approx((360 / 420) * (300 / 360) * 0.95)
     d = r.as_dict()
-    assert d["losses"] == {"availability_seconds": 3600, "performance_seconds": 3600,
+    assert d["losses"] == {"availability_seconds": 3600, "unattributed_seconds": 0, "performance_seconds": 3600,
                            "quality_seconds": 900, "fully_productive_seconds": 17100}
 
 
@@ -86,11 +86,39 @@ def test_open_downtime_and_future_are_clipped_to_now():
 
 
 def test_without_order_performance_is_unknown():
-    r = run(machine(order_runs=[]))
-    assert r.unattributed_count == 600
-    assert r.performance is None and r.oee is None
-    assert r.availability is not None
-    assert "performans hesaplanamadı" in r.as_dict()["warnings"][0]
+    # Planlı dilimler: 05:00–09:00, 09:30–10:00, 10:30–13:00; hepsinde iş emrisiz üretim var
+    buckets = {utc(5, 30): 600, utc(9, 40): 10, utc(11): 10}
+    for orders in ([], [OrderRun(utc(5), None, product_id=8)]):        # 8: ideal çevrim tanımsız
+        r = run(machine(order_runs=orders, total_buckets=buckets))
+        assert r.unattributed_count == 620
+        assert r.unattributed_run_seconds == r.run_seconds
+        assert r.performance is None and r.oee is None
+        assert r.availability is not None and r.quality is not None
+        assert "performans hesaplanamadı" in r.as_dict()["warnings"][0]
+
+
+def test_late_order_start_excludes_only_the_unknown_slice():
+    # İş emri 06:00'da başlatıldı; 05:00–06:00 arasında 60 adet iş emrisiz üretildi
+    data = machine(total_buckets={utc(5, 30): 60, utc(7, 30): 600}, order_runs=[OrderRun(utc(6), None, product_id=7)])
+    r = run(data)
+    assert r.run_seconds == 360 * 60
+    assert r.unattributed_count == 60 and r.unattributed_run_seconds == 3600
+    assert r.total_count == 660
+    assert r.performance == pytest.approx(600 * 30 / (300 * 60))
+    assert r.quality == pytest.approx(630 / 660)
+    assert r.oee == pytest.approx((360 / 420) * 1.0 * (630 / 660))
+    d = r.as_dict()
+    assert d["losses"]["unattributed_seconds"] == 3600 and d["losses"]["performance_seconds"] == 0
+    assert d["losses"]["availability_seconds"] + 3600 + 0 + d["losses"]["quality_seconds"] + d["losses"]["fully_productive_seconds"] == 420 * 60
+    assert "performans bu 1 sa hariç hesaplandı" in d["warnings"][0]
+
+
+def test_idle_time_without_order_is_still_a_speed_loss():
+    # İş emri 10:30'da başladı; öncesinde iş emrisiz ama üretimsiz çalışma → hız kaybı (paydada kalır)
+    data = machine(total_buckets={utc(11): 100}, scrap_buckets={}, order_runs=[OrderRun(utc(10, 30), None, product_id=7)])
+    r = run(data)
+    assert r.unattributed_count == 0 and r.unattributed_run_seconds == 0
+    assert r.performance == pytest.approx(100 * 30 / (360 * 60))
 
 
 def test_product_change_uses_each_products_ideal_cycle():
@@ -122,6 +150,14 @@ def test_aggregation_is_time_weighted():
     assert total.machine_count == 2
     assert total.availability == pytest.approx((a.run_seconds + b.run_seconds) / (a.planned_seconds + b.planned_seconds))
     assert total.availability != pytest.approx((a.availability + b.availability) / 2)
+
+
+def test_aggregation_with_unknown_slice():
+    a = run(machine(total_buckets={utc(5, 30): 60, utc(7, 30): 600}, order_runs=[OrderRun(utc(6), None, product_id=7)]))
+    b = run(machine())
+    total = a + b
+    assert total.unattributed_count == 60
+    assert total.performance == pytest.approx((a.ideal_output_seconds + b.ideal_output_seconds) / (300 * 60 + 360 * 60))
 
 
 def test_outside_shift_window_is_empty():

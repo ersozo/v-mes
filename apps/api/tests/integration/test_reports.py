@@ -72,7 +72,7 @@ def test_oee_matches_hand_calculation(client, users, scenario):
     assert s["quality"] == pytest.approx(0.95, abs=1e-4)
     assert s["oee"] == pytest.approx((360 / 420) * (300 / 360) * 0.95, abs=1e-4)
     assert (s["total_count"], s["off_plan_count"], s["scrap_count"]) == (600, 50, 30)
-    assert s["losses"] == {"availability_seconds": 3600, "performance_seconds": 3600, "quality_seconds": 900, "fully_productive_seconds": 17100}
+    assert s["losses"] == {"availability_seconds": 3600, "unattributed_seconds": 0, "performance_seconds": 3600, "quality_seconds": 900, "fully_productive_seconds": 17100}
 
 
 def test_line_scope_and_hourly_series(client, users, scenario):

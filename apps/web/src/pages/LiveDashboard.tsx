@@ -119,8 +119,11 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
             <div className="text-[12px] text-muted">Vardiya OEE</div>
             <div className="text-xl font-semibold">{pct(oee?.oee)}</div>
             <Meter value={oee?.oee} label={`${machine.name} vardiya OEE`} />
-            {oee && oee.oee === null && oee.unattributed_count > 0 && (
-              <div className="mt-1 text-[11px] text-muted" title="Bu vardiyada iş emri olmadan üretim yapıldı; ideal hız bilinmediği için performans hesaplanamıyor.">
+            {oee && oee.unattributed_count > 0 && (
+              <div className="mt-1 text-[11px] text-muted"
+                title={oee.oee === null
+                  ? "Bu vardiyada iş emri olmadan üretim yapıldı; ideal hız bilinmediği için performans hesaplanamıyor."
+                  : "Bu vardiyada iş emri olmadan üretim yapıldı; o dilim performans hesabına katılmadı."}>
                 İş emrisiz üretim var
               </div>
             )}
