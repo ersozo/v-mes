@@ -94,7 +94,8 @@ export function ReportsPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tile("OEE", "oee", "Kullanılabilirlik × Performans × Kalite", true)}
-        {tile("Kullanılabilirlik", "availability", `Çalışma ${duration(s?.run_seconds)} / planlı ${duration(s?.planned_seconds)}`)}
+        {tile("Kullanılabilirlik", "availability",
+          `Çalışma ${duration(s?.run_seconds)} / planlı ${duration(s?.planned_seconds)}${s?.planned_stop_seconds ? ` · planlı duruş ${duration(s.planned_stop_seconds)}` : ""}`)}
         {tile("Performans", "performance", `${num(s?.total_count)} adet üretildi`)}
         {tile("Kalite", "quality", `${num(s?.scrap_count)} hurda`)}
       </div>

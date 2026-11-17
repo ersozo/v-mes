@@ -97,6 +97,7 @@ def test_state_timeline_production_and_telemetry(client, users, scenario):
     t = client.get(f"/api/reports/state-timeline?scope=machine&id={scenario['id']}&{WINDOW}", headers=users["viewer"]).json()
     assert t["machines"][0]["segments"] == [{"state": "running", "from": "2026-10-12T05:00:00Z", "to": "2026-10-12T13:00:00Z", "open": False}]
     assert len(t["machines"][0]["downtimes"]) == 4 and len(t["shifts"]) == 1
+    assert t["shifts"][0]["planned_stops"] == [{"name": "Yemek", "from": "2026-10-12T09:00:00Z", "to": "2026-10-12T09:30:00Z"}]
 
     p = client.get(f"/api/reports/production?scope=machine&id={scenario['id']}&{WINDOW}&group_by=day", headers=users["viewer"]).json()
     assert p["totals"] == {"total_count": 650, "scrap_count": 30, "good_count": 620}   # planlı süre filtresi yok

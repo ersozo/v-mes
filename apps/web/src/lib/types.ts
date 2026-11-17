@@ -185,7 +185,7 @@ export interface TimelineDowntime {
 export interface TimelineResponse {
   window: Window;
   machines: { machine_id: number; code: string; name: string; segments: TimelineSegment[]; downtimes: TimelineDowntime[] }[];
-  shifts: { label: string; from: string; to: string; planned_stops: { from: string; to: string }[] }[];
+  shifts: { label: string; from: string; to: string; planned_stops: { name: string; from: string; to: string }[] }[];
 }
 
 export interface ProductionResponse {

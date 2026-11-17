@@ -225,7 +225,7 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
                for d in downs if d["machine_id"] == m.id]
         out.append({"machine_id": m.id, "code": m.code, "name": m.name, "segments": segs, "downtimes": dts})
     shifts = [{"label": i.label, "from": iso(max(i.start, ctx.start)), "to": iso(min(i.end, ctx.end)),
-               "planned_stops": [{"from": iso(a), "to": iso(b)} for a, b in i.planned_stops]} for i in ctx.instances]
+               "planned_stops": [{"name": n, "from": iso(a), "to": iso(b)} for n, a, b in i.named_stops]} for i in ctx.instances]
     return {"window": ctx.window_dict(), "machines": out, "shifts": shifts}
 
 

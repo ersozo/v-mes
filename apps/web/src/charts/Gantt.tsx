@@ -1,9 +1,12 @@
-// Durum zaman çizelgesi: makine başına durum bantları, altında duruş kayıtları, arka planda vardiya/planlı duruşlar.
+// Durum zaman çizelgesi: makine başına durum bantları, üstlerinde taralı vardiya molaları, altında duruş kayıtları.
 import { useState } from "react";
 import { CATEGORY_META, STATE_META } from "../components/state";
 import { duration, time } from "../lib/format";
 import type { TimelineResponse } from "../lib/types";
 import { Legend, TooltipBox } from "./common";
+
+/** Vardiya molası: yarı saydam tarama, alttaki durum rengi görünmeye devam eder. */
+const BREAK_HATCH = `repeating-linear-gradient(135deg, color-mix(in oklab, ${CATEGORY_META.planned.color} 85%, transparent) 0 2px, transparent 2px 6px)`;
 
 export const ganttLegend = (
   <Legend
@@ -11,7 +14,8 @@ export const ganttLegend = (
       { color: STATE_META.running.color, label: STATE_META.running.label, shape: "square" },
       { color: STATE_META.stopped.color, label: STATE_META.stopped.label, shape: "square" },
       { color: STATE_META.offline.color, label: STATE_META.offline.label, shape: "square" },
-      { color: CATEGORY_META.planned.color, label: "Planlı duruş / mola", shape: "square" },
+      { color: CATEGORY_META.planned.color, label: "Planlı duruş", shape: "square" },
+      { color: BREAK_HATCH, label: "Mola (vardiya tanımı)", shape: "square" },
     ]}
   />
 );
@@ -30,10 +34,31 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
   const first = Math.ceil(start / (stepH * 3_600_000)) * stepH * 3_600_000;
   for (let t = first; t <= end; t += stepH * 3_600_000) ticks.push(t);
 
+  const breaks = data.shifts.flatMap((s) => s.planned_stops);
+
   const show = (e: React.MouseEvent, title: string, rows: { color?: string; label: string; value: string }[]) => {
     const host = (e.currentTarget as HTMLElement).closest("[data-gantt]") as HTMLElement;
     const r = host.getBoundingClientRect();
     setTip({ x: e.clientX - r.left, y: e.clientY - r.top, title, rows });
+  };
+
+  // Mola katmanı fareyi engellemez; ipucu, imlecin altındaki zamandan durum ve molayı birlikte bulur.
+  const showBand = (e: React.MouseEvent<HTMLDivElement>, segments: TimelineResponse["machines"][number]["segments"]) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const t = start + ((e.clientX - r.left) / r.width) * span;
+    const at = (from: string, to: string) => new Date(from).getTime() <= t && t < new Date(to).getTime();
+    const s = segments.find((x) => at(x.from, x.to));
+    const b = breaks.find((x) => at(x.from, x.to));
+    if (!s && !b) return setTip(null);
+    const rows: { color?: string; label: string; value: string }[] = s
+      ? [
+          { label: "Başlangıç", value: time(s.from) },
+          { label: "Bitiş", value: s.open ? "devam ediyor" : time(s.to) },
+          { label: "Süre", value: duration((new Date(s.to).getTime() - new Date(s.from).getTime()) / 1000) },
+        ]
+      : [];
+    if (b) rows.push({ color: CATEGORY_META.planned.color, label: "Mola", value: `${b.name} ${time(b.from)}–${time(b.to)}` });
+    show(e, s ? STATE_META[s.state].label : `Mola: ${b!.name}`, rows);
   };
 
   return (
@@ -43,23 +68,20 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
           <div key={m.machine_id} className="contents">
             <div className="truncate pt-1 pr-2 text-[12px] text-ink-2">{m.code}</div>
             <div className="relative">
-              {/* Planlı duruşlar (mola) arka plan şeridi */}
-              <div className="relative h-6 overflow-hidden rounded bg-surface-2">
-                {data.shifts.flatMap((s) => s.planned_stops).map((p) => (
-                  <div key={p.from} className="absolute inset-y-0 opacity-30" style={{ left: `${pos(p.from)}%`, width: `${width(p.from, p.to)}%`, background: CATEGORY_META.planned.color }} />
-                ))}
+              <div className="relative h-6 overflow-hidden rounded bg-surface-2" onMouseMove={(e) => showBand(e, m.segments)}>
                 {m.segments.map((s) => (
                   <div
                     key={s.from}
                     className="absolute inset-y-0.5 rounded-[2px]"
                     style={{ left: `calc(${pos(s.from)}% + 1px)`, width: `max(1px, calc(${width(s.from, s.to)}% - 2px))`, background: STATE_META[s.state].color }}
-                    onMouseMove={(e) =>
-                      show(e, STATE_META[s.state].label, [
-                        { label: "Başlangıç", value: time(s.from) },
-                        { label: "Bitiş", value: s.open ? "devam ediyor" : time(s.to) },
-                        { label: "Süre", value: duration((new Date(s.to).getTime() - new Date(s.from).getTime()) / 1000) },
-                      ])
-                    }
+                  />
+                ))}
+                {/* Vardiya molaları durumların üstünde: taralı, fareyi engellemez */}
+                {breaks.map((b) => (
+                  <div
+                    key={b.from}
+                    className="pointer-events-none absolute inset-y-0 border-x"
+                    style={{ left: `${pos(b.from)}%`, width: `${width(b.from, b.to)}%`, background: BREAK_HATCH, borderColor: CATEGORY_META.planned.color }}
                   />
                 ))}
               </div>

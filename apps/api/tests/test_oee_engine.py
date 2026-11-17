@@ -174,6 +174,7 @@ def test_night_shift_crosses_midnight_with_planned_stop():
     i = next(x for x in inst if x.local_date.isoformat() == "2026-10-19")
     assert (i.start, i.end) == (utc(19), utc(3, day=20))
     assert i.planned_stops == ((utc(23), utc(23, 30)),)
+    assert i.named_stops == (("Yemek", utc(23), utc(23, 30)),)
 
 
 def test_days_mask_respected():

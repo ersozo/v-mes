@@ -34,6 +34,7 @@ class ShiftInstance:
     start: datetime           # UTC (naive)
     end: datetime             # UTC (naive)
     planned_stops: tuple[Interval, ...]
+    named_stops: tuple[tuple[str, datetime, datetime], ...] = ()   # gösterim için; birleştirilmemiş
 
     @property
     def label(self) -> str:
@@ -63,12 +64,13 @@ def shift_instances(shifts: list[ShiftDef], start: datetime, end: datetime, tz: 
             s_start, s_end = _to_utc(d, s.start_local, tz), _to_utc(end_date, s.end_local, tz)
             if s_end <= start or s_start >= end:
                 continue
-            stops = []
+            named = []
             for p in s.planned_stops:
                 p_date = d if p.start_local >= s.start_local else d + timedelta(days=1)
                 p_start = _to_utc(p_date, p.start_local, tz)
-                stops.append((p_start, p_start + timedelta(minutes=p.duration_minutes)))
-            result.append(ShiftInstance(s.id, s.name, d, s_start, s_end, tuple(normalize(stops))))
+                named.append((p.name, p_start, p_start + timedelta(minutes=p.duration_minutes)))
+            stops = normalize((a, b) for _, a, b in named)
+            result.append(ShiftInstance(s.id, s.name, d, s_start, s_end, tuple(stops), tuple(sorted(named, key=lambda n: n[1]))))
         d += timedelta(days=1)
     return sorted(result, key=lambda i: (i.start, i.shift_id))
 
