@@ -1,6 +1,6 @@
 // Duruş nedeni atama: büyük dokunmatik düğmeler (operatör tableti), kategoriye göre gruplu.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { dateTime, duration, time } from "../lib/format";
 import type { Downtime, DowntimeReason } from "../lib/types";
@@ -16,12 +16,17 @@ export function AssignDowntimeDialog({ downtime, onClose }: { downtime: Downtime
   const qc = useQueryClient();
   const [picked, setPicked] = useState<number | null>(null);
   const [note, setNote] = useState("");
+  // "Değiştir" ile açıldığında mevcut neden ve not dolu gelir (yalnızca nedeni değiştirmek notu silmesin)
+  useEffect(() => {
+    setPicked(downtime?.reason_id ?? null);
+    setNote(downtime?.note ?? "");
+  }, [downtime]);
   const save = useMutation({
-    mutationFn: () => api(`/api/downtimes/${downtime!.id}`, { method: "PATCH", json: { reason_id: picked, note: note || null } }),
+    // reason_id null → neden (ve not) kaldırılır; duruş yeniden "Nedeni girilmedi" olur
+    mutationFn: (reasonId: number | null) =>
+      api(`/api/downtimes/${downtime!.id}`, { method: "PATCH", json: { reason_id: reasonId, note: reasonId === null ? null : note || null } }),
     onSuccess: () => {
       void qc.invalidateQueries();
-      setPicked(null);
-      setNote("");
       onClose();
     },
   });
@@ -37,10 +42,15 @@ export function AssignDowntimeDialog({ downtime, onClose }: { downtime: Downtime
       title="Duruş nedeni"
       footer={
         <>
+          {downtime?.reason_id != null && (
+            <Button variant="danger" className="mr-auto" disabled={save.isPending} onClick={() => save.mutate(null)}>
+              Nedeni kaldır
+            </Button>
+          )}
           <Button variant="ghost" onClick={onClose}>
             Vazgeç
           </Button>
-          <Button variant="primary" size="lg" disabled={picked === null} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button variant="primary" size="lg" disabled={picked === null} loading={save.isPending} onClick={() => save.mutate(picked)}>
             Kaydet
           </Button>
         </>

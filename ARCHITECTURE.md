@@ -132,7 +132,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 | `product_machine_rates` | `product_id`, `machine_id`, `ideal_cycle_seconds` |
 | `shift_definitions` | `id`, `name`, `start_local`, `end_local`, `days_mask` (gece yarısını aşan vardiya desteklenir) |
 | `planned_stop_definitions` | Mola/yemek gibi tekrarlı planlı duruşlar (vardiyaya bağlı) |
-| `downtime_reasons` | `id`, `code`, `name`, `category` (`unplanned` \| `planned` \| `changeover` …), `parent_id` |
+| `downtime_reasons` | `id`, `code`, `name`, `category` (`unplanned` \| `planned` \| `changeover` …), `parent_id`, `color` (isteğe bağlı palet anahtarı; NULL → kategori rengi) |
 | `users` | `id`, `username`, `password_hash` (argon2), `role`, `is_active` |
 
 **`tags_json` yapısı** (her eleman):
@@ -287,7 +287,7 @@ GET    /api/operator/machines/{id}      (aktif iş emri, kuyruk, nedeni atanmam�
 # preset=current_shift|today|yesterday|last_24h|last_7_days|this_week|this_month, format=json|csv
 GET    /api/oee?group_by=none|hour|shift|day|week&breakdown=none|machine|line
 GET    /api/oee/live                    (mevcut vardiya, makine başına)
-GET    /api/reports/downtime-pareto     (azalan sıralı, kümülatif pay; "Nedeni atanmamış" dahil)
+GET    /api/reports/downtime-pareto     (azalan sıralı, kümülatif pay; "Nedeni atanmamış" dahil; vardiya dışında kalan süre `excluded_seconds`/`excluded_count`)
 GET    /api/reports/state-timeline      (gantt: durum aralıkları + duruşlar + vardiyalar)
 GET    /api/reports/production?group_by=...
 GET    /api/telemetry?machine_id&tags&max_points (otomatik zaman kovası: avg/min/max/n)

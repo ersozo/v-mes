@@ -154,23 +154,29 @@ def downtime_pareto(ctx: Ctx = Depends(_ctx), planned_only: bool = Query(default
     """Duruş nedenlerine göre toplam süre ve adet (azalan sıralı, kümülatif yüzdeyle)."""
     ids = [m.id for m in ctx.machines]
     if not ids:
-        return {"window": ctx.window_dict(), "total_seconds": 0, "reasons": []}
+        return {"window": ctx.window_dict(), "total_seconds": 0, "reasons": [], "excluded_seconds": 0, "excluded_count": 0}
     rows = fetch_all(ctx.conn, f"""
-        SELECT d.machine_id, d.start_ts, d.end_ts, d.reason_id, dr.code, dr.name, dr.category
+        SELECT d.machine_id, d.start_ts, d.end_ts, d.reason_id, dr.code, dr.name, dr.category, dr.color
         FROM dbo.downtime_logs d LEFT JOIN dbo.downtime_reasons dr ON dr.id = d.reason_id
         WHERE d.machine_id IN ({", ".join(map(str, ids))}) AND d.start_ts < %(end)s AND (d.end_ts IS NULL OR d.end_ts > %(start)s)""",
         {"start": ctx.start, "end": ctx.end})
 
-    scope_windows = iv.intersect(ctx.shift_windows, [(ctx.start, min(ctx.end, ctx.now))]) if planned_only else [(ctx.start, min(ctx.end, ctx.now))]
+    window = [(ctx.start, min(ctx.end, ctx.now))]
+    scope_windows = iv.intersect(ctx.shift_windows, window) if planned_only else window
     agg: dict = {}
+    # Vardiya dışında kalan duruşlar sessizce kaybolmasın: kart altında not olarak gösterilir
+    excluded_seconds, excluded_count = 0.0, 0
     for r in rows:
-        clipped = iv.intersect([(r["start_ts"], r["end_ts"] or ctx.now)], scope_windows)
-        seconds = iv.total_seconds(clipped)
+        own = [(r["start_ts"], r["end_ts"] or ctx.now)]
+        seconds = iv.total_seconds(iv.intersect(own, scope_windows))
+        outside = iv.total_seconds(iv.intersect(own, window)) - seconds
+        excluded_seconds += outside
         if seconds <= 0:
+            excluded_count += outside > 0
             continue
         key = r["reason_id"]
         item = agg.setdefault(key, {"reason_id": key, "code": r["code"], "name": r["name"] or "Nedeni atanmamış",
-                                    "category": r["category"] or "unassigned", "seconds": 0.0, "count": 0})
+                                    "category": r["category"] or "unassigned", "color": r["color"], "seconds": 0.0, "count": 0})
         item["seconds"] += seconds
         item["count"] += 1
 
@@ -185,7 +191,8 @@ def downtime_pareto(ctx: Ctx = Depends(_ctx), planned_only: bool = Query(default
 
     if format == "csv":
         return _csv(reasons, "durus-pareto.csv")
-    return {"window": ctx.window_dict(), "total_seconds": round(total_seconds), "reasons": reasons}
+    return {"window": ctx.window_dict(), "total_seconds": round(total_seconds), "reasons": reasons,
+            "excluded_seconds": round(excluded_seconds), "excluded_count": excluded_count}
 
 
 # --- Durum zaman çizelgesi -----------------------------------------------------------------
@@ -204,7 +211,7 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
         SELECT machine_id, state, start_ts, end_ts FROM dbo.machine_state_intervals
         WHERE machine_id IN ({in_ids}) AND start_ts < %(end)s AND (end_ts IS NULL OR end_ts > %(start)s) ORDER BY machine_id, start_ts""", rng)
     downs = fetch_all(ctx.conn, f"""
-        SELECT d.id, d.machine_id, d.start_ts, d.end_ts, d.reason_id, dr.name AS reason, dr.category
+        SELECT d.id, d.machine_id, d.start_ts, d.end_ts, d.reason_id, dr.name AS reason, dr.category, dr.color, d.note
         FROM dbo.downtime_logs d LEFT JOIN dbo.downtime_reasons dr ON dr.id = d.reason_id
         WHERE d.machine_id IN ({in_ids}) AND d.start_ts < %(end)s AND (d.end_ts IS NULL OR d.end_ts > %(start)s) ORDER BY d.start_ts""", rng)
 
@@ -221,7 +228,8 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
             if a < b:
                 segs.append({"state": s["state"], "from": a, "to": b, "open": s["end_ts"] is None})
         dts = [{"id": d["id"], "from": clip(d["start_ts"], d["end_ts"])[0], "to": clip(d["start_ts"], d["end_ts"])[1],
-                "open": d["end_ts"] is None, "reason_id": d["reason_id"], "reason": d["reason"], "category": d["category"] or "unassigned"}
+                "open": d["end_ts"] is None, "reason_id": d["reason_id"], "reason": d["reason"], "category": d["category"] or "unassigned",
+                "color": d["color"], "note": d["note"]}
                for d in downs if d["machine_id"] == m.id]
         out.append({"machine_id": m.id, "code": m.code, "name": m.name, "segments": segs, "downtimes": dts})
     shifts = [{"label": i.label, "from": iso(max(i.start, ctx.start)), "to": iso(min(i.end, ctx.end)),

@@ -104,6 +104,8 @@ def replace_rates(product_id: int, body: list[RateIn], conn: pymssql.Connection 
 # --- Duruş nedenleri ---------------------------------------------------------------
 
 Category = Literal["unplanned", "planned", "changeover"]
+# Arayüzdeki sabit renk paletinin anahtarları (V004 CHECK kısıtıyla aynı)
+ReasonColor = Literal["indigo", "purple", "magenta", "pink", "teal", "cyan", "brown", "olive"]
 
 
 class ReasonIn(BaseModel):
@@ -111,6 +113,7 @@ class ReasonIn(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=100)]
     category: Category
     parent_id: int | None = None
+    color: ReasonColor | None = None
     is_active: bool = True
     sort_order: int = 0
 
@@ -119,6 +122,7 @@ class ReasonPatch(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=100)] | None = None
     category: Category | None = None
     parent_id: int | None = None
+    color: ReasonColor | None = None
     is_active: bool | None = None
     sort_order: int | None = None
 
@@ -127,7 +131,7 @@ class ReasonOut(ReasonIn):
     id: int
 
 
-_REASON_COLS = "id, code, name, category, parent_id, is_active, sort_order"
+_REASON_COLS = "id, code, name, category, parent_id, color, is_active, sort_order"
 
 
 @router.get("/downtime-reasons", response_model=list[ReasonOut], dependencies=[Depends(any_user)])

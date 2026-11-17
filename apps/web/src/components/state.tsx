@@ -1,7 +1,7 @@
 // Makine durumu ve duruş kategorisi gösterimi: renk her zaman ikon + etiketle birlikte (renk tek başına anlam taşımaz).
 import { CircleCheck, CircleHelp, CirclePause, Hammer, PlugZap, RefreshCw, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import type { MachineState } from "../lib/types";
+import type { MachineState, ReasonColor } from "../lib/types";
 import { cn } from "./ui";
 
 export const STATE_META: Record<MachineState | "unknown", { label: string; color: string; icon: ReactNode }> = {
@@ -19,6 +19,23 @@ export const CATEGORY_META: Record<DowntimeCategory, { label: string; color: str
   changeover: { label: "Ürün/takım değişimi", color: "var(--state-changeover)", icon: <RefreshCw className="size-3.5" aria-hidden /> },
   unassigned: { label: "Nedeni girilmedi", color: "var(--state-unassigned)", icon: <CircleHelp className="size-3.5" aria-hidden /> },
 };
+
+/** Duruş nedenine atanabilecek renkler (anahtarlar V004 CHECK kısıtıyla aynı). */
+export const REASON_COLORS: { key: ReasonColor; label: string }[] = [
+  { key: "indigo", label: "Lacivert" },
+  { key: "purple", label: "Mor" },
+  { key: "magenta", label: "Fuşya" },
+  { key: "pink", label: "Pembe" },
+  { key: "teal", label: "Petrol" },
+  { key: "cyan", label: "Turkuaz" },
+  { key: "brown", label: "Kahverengi" },
+  { key: "olive", label: "Zeytin" },
+];
+
+/** Nedenin kendi rengi varsa o, yoksa kategori rengi. */
+export function reasonColor(category: DowntimeCategory, color?: ReasonColor | null): string {
+  return color ? `var(--reason-${color})` : CATEGORY_META[category].color;
+}
 
 export function StateBadge({ state, size = "md" }: { state: MachineState | null | undefined; size?: "md" | "lg" }) {
   const meta = STATE_META[state ?? "unknown"];

@@ -45,6 +45,10 @@ def test_downtime_reasons(client, admin):
     assert child.status_code == 201
     assert client.patch(f"/api/downtime-reasons/{parent['id']}", headers=admin, json={"parent_id": parent["id"]}).status_code == 422
     assert client.post("/api/downtime-reasons", headers=admin, json={"code": "X1", "name": "x", "category": "bilinmeyen"}).status_code == 422
+    assert child.json()["color"] is None
+    assert client.patch(f"/api/downtime-reasons/{parent['id']}", headers=admin, json={"color": "teal"}).json()["color"] == "teal"
+    assert client.patch(f"/api/downtime-reasons/{parent['id']}", headers=admin, json={"color": None}).json()["color"] is None
+    assert client.patch(f"/api/downtime-reasons/{parent['id']}", headers=admin, json={"color": "#ff0000"}).status_code == 422
 
 
 def test_settings(client, admin):

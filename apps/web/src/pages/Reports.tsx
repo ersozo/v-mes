@@ -185,12 +185,22 @@ export function ReportsPage() {
           loading={pareto.isFetching}
           error={pareto.error}
           empty={!pareto.data?.reasons.length}
-          emptyText="Bu aralıkta duruş yok"
+          emptyText={pareto.data?.excluded_count ? `Vardiya saatleri içinde duruş yok (${num(pareto.data.excluded_count)} duruş vardiya dışında)` : "Bu aralıkta duruş yok"}
           csvPath={`/api/reports/downtime-pareto?${f.query}&format=csv`}
           table={() => <ParetoTable reasons={pareto.data?.reasons ?? []} />}
           legend={pareto.data && paretoLegend(pareto.data.reasons)}
         >
-          {(t) => <Pareto reasons={pareto.data?.reasons ?? []} type={t} onSelect={setParetoPick} />}
+          {(t) => (
+            <>
+              <Pareto reasons={pareto.data?.reasons ?? []} type={t} onSelect={setParetoPick} />
+              {!!pareto.data?.excluded_seconds && (
+                <p className="px-3 pt-2 text-[12px] text-muted">
+                  Vardiya saatleri dışındaki {duration(pareto.data.excluded_seconds)} duruş süresi dahil edilmedi
+                  {pareto.data.excluded_count > 0 && ` (${num(pareto.data.excluded_count)} duruş tamamen vardiya dışında)`}.
+                </p>
+              )}
+            </>
+          )}
         </ChartCard>
 
         {f.scope !== "machine" && (

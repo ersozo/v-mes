@@ -1,12 +1,12 @@
 // Durum zaman çizelgesi: makine başına durum bantları, üstlerinde taralı vardiya molaları, altında duruş kayıtları.
 import { useState } from "react";
-import { CATEGORY_META, STATE_META } from "../components/state";
+import { CATEGORY_META, reasonColor, STATE_META } from "../components/state";
 import { duration, time } from "../lib/format";
 import type { TimelineResponse } from "../lib/types";
 import { Legend, TooltipBox } from "./common";
 
 /** Vardiya molası: yarı saydam tarama, alttaki durum rengi görünmeye devam eder. */
-const BREAK_HATCH = `repeating-linear-gradient(135deg, color-mix(in oklab, ${CATEGORY_META.planned.color} 85%, transparent) 0 2px, transparent 2px 6px)`;
+const BREAK_HATCH = `repeating-linear-gradient(135deg, color-mix(in oklab, ${CATEGORY_META.planned.color} 85%, transparent) 0 1.5px, transparent 1.5px 4px)`;
 
 export const ganttLegend = (
   <Legend
@@ -21,7 +21,7 @@ export const ganttLegend = (
 );
 
 export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDowntimeClick?: (id: number) => void }) {
-  const [tip, setTip] = useState<{ x: number; y: number; rows: { color?: string; label: string; value: string }[]; title: string } | null>(null);
+  const [tip, setTip] = useState<{ x: number; y: number; flip: boolean; rows: { color?: string; label: string; value: React.ReactNode }[]; title: string } | null>(null);
   const start = new Date(data.window.from).getTime();
   const end = Math.min(new Date(data.window.to).getTime(), Date.now());
   const span = Math.max(1, end - start);
@@ -35,11 +35,14 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
   for (let t = first; t <= end; t += stepH * 3_600_000) ticks.push(t);
 
   const breaks = data.shifts.flatMap((s) => s.planned_stops);
+  // Kendi rengi olan nedenler lejantta adıyla gösterilir (kategori renkleri sabit lejantta)
+  const colored = [...new Map(data.machines.flatMap((m) => m.downtimes).filter((d) => d.color).map((d) => [d.reason, d])).values()];
 
-  const show = (e: React.MouseEvent, title: string, rows: { color?: string; label: string; value: string }[]) => {
+  const show = (e: React.MouseEvent, title: string, rows: { color?: string; label: string; value: React.ReactNode }[]) => {
     const host = (e.currentTarget as HTMLElement).closest("[data-gantt]") as HTMLElement;
     const r = host.getBoundingClientRect();
-    setTip({ x: e.clientX - r.left, y: e.clientY - r.top, title, rows });
+    // Sağ yarıda ipucu imlecin soluna açılır (kartın dışına taşmasın)
+    setTip({ x: e.clientX - r.left, y: e.clientY - r.top, flip: e.clientX - r.left > r.width / 2, title, rows });
   };
 
   // Mola katmanı fareyi engellemez; ipucu, imlecin altındaki zamandan durum ve molayı birlikte bulur.
@@ -50,7 +53,7 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
     const s = segments.find((x) => at(x.from, x.to));
     const b = breaks.find((x) => at(x.from, x.to));
     if (!s && !b) return setTip(null);
-    const rows: { color?: string; label: string; value: string }[] = s
+    const rows: { color?: string; label: string; value: React.ReactNode }[] = s
       ? [
           { label: "Başlangıç", value: time(s.from) },
           { label: "Bitiş", value: s.open ? "devam ediyor" : time(s.to) },
@@ -86,18 +89,19 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
                 ))}
               </div>
               {/* Duruş kayıtları: ince şerit, kategori rengi; tıklanınca neden atama */}
-              <div className="relative mt-0.5 h-2">
+              <div className="relative mt-0.5 h-2.5">
                 {m.downtimes.map((d) => (
                   <button
                     key={d.id}
                     className="absolute inset-y-0 rounded-full"
-                    style={{ left: `${pos(d.from)}%`, width: `max(4px, ${width(d.from, d.to)}%)`, background: CATEGORY_META[d.category].color }}
+                    style={{ left: `${pos(d.from)}%`, width: `max(4px, ${width(d.from, d.to)}%)`, background: reasonColor(d.category, d.color) }}
                     onClick={() => onDowntimeClick?.(d.id)}
                     onMouseMove={(e) =>
                       show(e, d.reason ?? "Nedeni girilmedi", [
-                        { color: CATEGORY_META[d.category].color, label: CATEGORY_META[d.category].label, value: "" },
+                        { color: reasonColor(d.category, d.color), label: CATEGORY_META[d.category].label, value: "" },
                         { label: "Zaman", value: `${time(d.from)}–${d.open ? "…" : time(d.to)}` },
                         { label: "Süre", value: duration((new Date(d.to).getTime() - new Date(d.from).getTime()) / 1000) },
+                        ...(d.note ? [{ label: "Not", value: <span className="block max-w-60 whitespace-normal text-right font-normal">{d.note}</span> }] : []),
                       ])
                     }
                     aria-label={`Duruş ${time(d.from)}: ${d.reason ?? "nedeni girilmedi"}`}
@@ -116,8 +120,13 @@ export function Gantt({ data, onDowntimeClick }: { data: TimelineResponse; onDow
           ))}
         </div>
       </div>
+      {colored.length > 0 && (
+        <div className="mt-2 pl-[110px]">
+          <Legend items={colored.map((d) => ({ color: reasonColor(d.category, d.color), label: d.reason ?? "", shape: "square" as const }))} />
+        </div>
+      )}
       {tip && (
-        <div className="pointer-events-none absolute z-10" style={{ left: tip.x + 12, top: tip.y + 12 }}>
+        <div className="pointer-events-none absolute z-10" style={{ left: tip.flip ? tip.x - 12 : tip.x + 12, top: tip.y + 12, transform: tip.flip ? "translateX(-100%)" : undefined }}>
           <TooltipBox title={tip.title} rows={tip.rows} />
         </div>
       )}

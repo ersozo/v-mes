@@ -1,7 +1,7 @@
 import { BarChart3, LayoutDashboard } from "lucide-react";
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, Treemap, XAxis, YAxis } from "recharts";
 import type { ChartType } from "../components/ChartCard";
-import { CATEGORY_META } from "../components/state";
+import { CATEGORY_META, reasonColor } from "../components/state";
 import { Table } from "../components/ui";
 import { duration, num, pct } from "../lib/format";
 import type { ParetoReason } from "../lib/types";
@@ -14,7 +14,8 @@ export const PARETO_TYPES: ChartType<ParetoType>[] = [
 ];
 
 export function paretoLegend(reasons: ParetoReason[]) {
-  const cats = [...new Set(reasons.map((r) => r.category))];
+  // Kendi rengi olan nedenlerin adı zaten çubuğun yanında yazılı; lejant yalnızca kategori renkleri için
+  const cats = [...new Set(reasons.filter((r) => !r.color).map((r) => r.category))];
   return cats.length > 1 ? <Legend items={cats.map((c) => ({ color: CATEGORY_META[c].color, label: CATEGORY_META[c].label, shape: "square" as const }))} /> : null;
 }
 
@@ -23,7 +24,7 @@ function ReasonTooltip({ r }: { r: ParetoReason }) {
     <TooltipBox
       title={r.name}
       rows={[
-        { color: CATEGORY_META[r.category].color, label: CATEGORY_META[r.category].label, value: "" },
+        { color: reasonColor(r.category, r.color), label: CATEGORY_META[r.category].label, value: "" },
         { label: "Toplam süre", value: duration(r.seconds) },
         { label: "Duruş sayısı", value: num(r.count) },
         { label: "Pay", value: pct(r.share) },
@@ -105,7 +106,7 @@ export function Pareto({ reasons, type, onSelect }: { reasons: ParetoReason[]; t
               cursor={onSelect ? "pointer" : undefined}
             >
               {top.map((r, i) => (
-                <Cell key={r.reason_id ?? "none"} fill={CATEGORY_META[r.category].color} fillOpacity={firstOver80 === -1 || i <= firstOver80 ? 1 : 0.45} />
+                <Cell key={r.reason_id ?? "none"} fill={reasonColor(r.category, r.color)} fillOpacity={firstOver80 === -1 || i <= firstOver80 ? 1 : 0.45} />
               ))}
             </Bar>
           </BarChart>
@@ -123,13 +124,13 @@ export function Pareto({ reasons, type, onSelect }: { reasons: ParetoReason[]; t
   );
 }
 
-function TreemapCell(props: { x?: number; y?: number; width?: number; height?: number; name?: string; category?: ParetoReason["category"]; seconds?: number }) {
-  const { x = 0, y = 0, width = 0, height = 0, name, category, seconds } = props;
+function TreemapCell(props: { x?: number; y?: number; width?: number; height?: number; name?: string; category?: ParetoReason["category"]; color?: ParetoReason["color"]; seconds?: number }) {
+  const { x = 0, y = 0, width = 0, height = 0, name, category, color, seconds } = props;
   if (!category) return null;
   const fits = width > 70 && height > 34;
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} rx={4} fill={CATEGORY_META[category].color} stroke="var(--surface)" strokeWidth={2} />
+      <rect x={x} y={y} width={width} height={height} rx={4} fill={reasonColor(category, color)} stroke="var(--surface)" strokeWidth={2} />
       {fits && (
         <>
           <text x={x + 8} y={y + 18} fill="#ffffff" fontSize={12} fontWeight={600}>

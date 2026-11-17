@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { CategoryTag } from "../components/state";
-import { Badge, Button, Card, Checkbox, Dialog, ErrorBox, Field, Input, PageHeader, Segmented, Select, Spinner, Table } from "../components/ui";
+import { CategoryTag, REASON_COLORS, reasonColor } from "../components/state";
+import { Badge, Button, Card, Checkbox, cn, Dialog, ErrorBox, Field, Input, PageHeader, Segmented, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
-import type { DowntimeReason, HierarchyArea, PlantSettings, Product, Rate, Shift } from "../lib/types";
+import type { DowntimeReason, HierarchyArea, PlantSettings, Product, Rate, ReasonColor, Shift } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
 type Tab = "products" | "shifts" | "reasons" | "settings";
@@ -240,7 +240,12 @@ function Reasons() {
             {(reasons.data ?? []).map((r) => (
               <tr key={r.id}>
                 <td className="font-mono">{r.code}</td>
-                <td className="font-medium">{r.name}</td>
+                <td className="font-medium">
+                  <span className="inline-flex items-center gap-2">
+                    {r.color && <span className="inline-block size-3 rounded-sm" style={{ background: reasonColor(r.category, r.color) }} aria-hidden />}
+                    {r.name}
+                  </span>
+                </td>
                 <td><CategoryTag category={r.category} /></td>
                 <td>{r.is_active ? <Badge tone="good">Aktif</Badge> : <Badge>Pasif</Badge>}</td>
                 <td className="text-right"><Button size="sm" onClick={() => setEdit(r)}>Düzenle</Button></td>
@@ -257,12 +262,14 @@ function Reasons() {
 function ReasonDialog({ reason, onClose }: { reason: DowntimeReason | "new" | null; onClose: () => void }) {
   const invalidate = useInvalidate();
   const r = reason && reason !== "new" ? reason : null;
-  const [form, setForm] = useState({ code: "", name: "", category: "unplanned" as DowntimeReason["category"], is_active: true });
+  const [form, setForm] = useState({ code: "", name: "", category: "unplanned" as DowntimeReason["category"], color: null as ReasonColor | null, is_active: true });
   useEffect(() => {
-    setForm({ code: r?.code ?? "", name: r?.name ?? "", category: r?.category ?? "unplanned", is_active: r?.is_active ?? true });
+    setForm({ code: r?.code ?? "", name: r?.name ?? "", category: r?.category ?? "unplanned", color: r?.color ?? null, is_active: r?.is_active ?? true });
   }, [reason]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Renk yalnızca plansız nedenlerde (farklı arızaları ayırmak için); diğer kategoriler kendi rengini kullanır
+  const body = { ...form, color: form.category === "unplanned" ? form.color : null };
   const save = useMutation({
-    mutationFn: () => r ? api(`/api/downtime-reasons/${r.id}`, { method: "PATCH", json: { name: form.name, category: form.category, is_active: form.is_active } }) : api("/api/downtime-reasons", { method: "POST", json: form }),
+    mutationFn: () => r ? api(`/api/downtime-reasons/${r.id}`, { method: "PATCH", json: { name: body.name, category: body.category, color: body.color, is_active: body.is_active } }) : api("/api/downtime-reasons", { method: "POST", json: body }),
     onSuccess: () => { invalidate(); onClose(); },
   });
   return (
@@ -281,6 +288,27 @@ function ReasonDialog({ reason, onClose }: { reason: DowntimeReason | "new" | nu
           )}</Field>
         </div>
         <Field label="Ad">{(id) => <Input id={id} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
+        {form.category === "unplanned" && (
+          <div>
+            <div className="mb-1.5 text-[13px] font-medium text-ink-2">Renk (zaman çizelgesi ve Pareto'da)</div>
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Renk">
+              {[{ key: null, label: "Kategori rengi" }, ...REASON_COLORS].map((c) => (
+                <button
+                  key={c.key ?? "none"}
+                  type="button"
+                  role="radio"
+                  aria-checked={form.color === c.key}
+                  title={c.label}
+                  aria-label={c.label}
+                  onClick={() => setForm({ ...form, color: c.key })}
+                  className={cn("size-8 rounded-md border border-line", form.color === c.key && "ring-2 ring-accent ring-offset-2 ring-offset-surface")}
+                  style={{ background: reasonColor("unplanned", c.key) }}
+                />
+              ))}
+            </div>
+            <p className="mt-1 text-[12px] text-muted">{form.color ? REASON_COLORS.find((c) => c.key === form.color)?.label : "Kategori rengi (kırmızı)"}</p>
+          </div>
+        )}
         <Checkbox label="Aktif (pasif nedenler operatöre gösterilmez; geçmiş kayıtlar korunur)" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
       </div>
     </Dialog>

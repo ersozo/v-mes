@@ -4,6 +4,8 @@ export type MachineState = "running" | "stopped" | "offline";
 export type StateSource = "tag" | "counter";
 export type ScrapSource = "plc" | "manual";
 export type TagRole = "total_count" | "scrap_count" | "running" | "state_code" | "process";
+/** Duruş nedeni renk paleti anahtarı (V004 CHECK kısıtıyla aynı) */
+export type ReasonColor = "indigo" | "purple" | "magenta" | "pink" | "teal" | "cyan" | "brown" | "olive";
 
 export interface Machine {
   id: number;
@@ -153,6 +155,7 @@ export interface ParetoReason {
   code: string | null;
   name: string;
   category: "unplanned" | "planned" | "changeover" | "unassigned";
+  color: ReasonColor | null;
   seconds: number;
   count: number;
   share: number;
@@ -163,6 +166,9 @@ export interface ParetoResponse {
   window: Window;
   total_seconds: number;
   reasons: ParetoReason[];
+  /** Vardiya saatleri dışında kalan (rapora girmeyen) duruş süresi ve tamamen dışarıda kalan duruş sayısı */
+  excluded_seconds: number;
+  excluded_count: number;
 }
 
 export interface TimelineSegment {
@@ -180,6 +186,8 @@ export interface TimelineDowntime {
   reason_id: number | null;
   reason: string | null;
   category: ParetoReason["category"];
+  color: ReasonColor | null;
+  note: string | null;
 }
 
 export interface TimelineResponse {
@@ -251,6 +259,7 @@ export interface Downtime {
   reason_code: string | null;
   reason_name: string | null;
   category: ParetoReason["category"];
+  reason_color: ReasonColor | null;
   note: string | null;
   assigned_by: string | null;
   assigned_at: string | null;
@@ -263,6 +272,7 @@ export interface DowntimeReason {
   name: string;
   category: "unplanned" | "planned" | "changeover";
   parent_id: number | null;
+  color: ReasonColor | null;
   is_active: boolean;
   sort_order: number;
 }

@@ -91,12 +91,24 @@ def test_downtime_pareto(client, users, scenario):
     assert by_cat == {"unplanned": 1800, "planned": 1800, "unassigned": 1200, "changeover": 600}
     assert r["total_seconds"] == 5400 and r["reasons"][-1]["cumulative_share"] == 1.0
     assert any(x["name"] == "Nedeni atanmamış" for x in r["reasons"])
+    assert (r["excluded_count"], r["excluded_seconds"]) == (0, 0)
+
+
+def test_downtime_pareto_reports_out_of_shift(client, users, scenario, db):
+    with db.cursor() as cur:   # vardiya 05:00–13:00 UTC; 13:50–14:00 tamamen, 12:50–13:10 yarısı dışarıda
+        cur.execute("INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts) VALUES (%s, %s, %s), (%s, %s, %s)",
+                    (scenario["id"], utc(13, 50), utc(14), scenario["id"], utc(12, 50), utc(13, 10)))
+    db.commit()
+    r = client.get(f"/api/reports/downtime-pareto?scope=machine&id={scenario['id']}&{WINDOW}", headers=users["viewer"]).json()
+    assert r["total_seconds"] == 5400 + 600
+    assert (r["excluded_count"], r["excluded_seconds"]) == (1, 600 + 600)
 
 
 def test_state_timeline_production_and_telemetry(client, users, scenario):
     t = client.get(f"/api/reports/state-timeline?scope=machine&id={scenario['id']}&{WINDOW}", headers=users["viewer"]).json()
     assert t["machines"][0]["segments"] == [{"state": "running", "from": "2026-10-12T05:00:00Z", "to": "2026-10-12T13:00:00Z", "open": False}]
     assert len(t["machines"][0]["downtimes"]) == 4 and len(t["shifts"]) == 1
+    assert all({"note", "color"} <= d.keys() for d in t["machines"][0]["downtimes"])
     assert t["shifts"][0]["planned_stops"] == [{"name": "Yemek", "from": "2026-10-12T09:00:00Z", "to": "2026-10-12T09:30:00Z"}]
 
     p = client.get(f"/api/reports/production?scope=machine&id={scenario['id']}&{WINDOW}&group_by=day", headers=users["viewer"]).json()

@@ -64,6 +64,10 @@ def test_assign_downtime_reason(client, admin, users, db):
     assert r.json()["reason_code"] == "MALZEME" and r.json()["assigned_by"].startswith("operator") and r.json()["note"] == "Bobin bitti"
     assert client.get(f"/api/downtimes?machine_id={m['id']}&unassigned=true", headers=admin).json() == []
 
+    cleared = client.patch(f"/api/downtimes/{did}", headers=users["operator"], json={"reason_id": None})
+    assert cleared.status_code == 200 and cleared.json()["category"] == "unassigned" and cleared.json()["note"] is None
+    client.patch(f"/api/downtimes/{did}", headers=users["operator"], json={"reason_id": reason["id"], "note": "Bobin bitti"})
+
     inactive = client.post("/api/downtime-reasons", headers=admin, json={"code": unique("ESKI")[:32], "name": "Eski", "category": "unplanned", "is_active": False}).json()
     assert client.patch(f"/api/downtimes/{did}", headers=admin, json={"reason_id": inactive["id"]}).status_code == 422
 

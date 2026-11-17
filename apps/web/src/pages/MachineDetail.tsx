@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router";
 import { AssignDowntimeDialog } from "../components/AssignDowntime";
 import { ChartCard } from "../components/ChartCard";
 import { OeeTiles } from "../components/figures";
-import { CategoryTag, StateBadge } from "../components/state";
+import { CategoryTag, reasonColor, StateBadge } from "../components/state";
 import { Button, Card, ErrorBox, PageHeader, Segmented, Spinner, Table } from "../components/ui";
 import { Gantt, ganttLegend } from "../charts/Gantt";
 import { STATIONS_TYPES, StationsChart, StationsTable, type StationsType } from "../charts/Stations";
@@ -127,7 +127,14 @@ export function MachineDetailPage() {
               <tr key={d.id}>
                 <td>{dateTime(d.start_ts)}</td>
                 <td className="text-right">{d.open ? <span className="font-medium">{duration(since(d.start_ts, now))} · devam ediyor</span> : duration(d.duration_seconds)}</td>
-                <td>{d.reason_name ? <span className="font-medium">{d.reason_name}</span> : <CategoryTag category="unassigned" />}</td>
+                <td>
+                  {d.reason_name ? (
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      {d.reason_color && <span className="inline-block size-2.5 rounded-sm" style={{ background: reasonColor(d.category, d.reason_color) }} aria-hidden />}
+                      {d.reason_name}
+                    </span>
+                  ) : <CategoryTag category="unassigned" />}
+                </td>
                 <td className="text-ink-2">{d.note ?? ""}</td>
                 <td className="text-right">
                   {can(user, "operate") && (

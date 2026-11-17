@@ -205,7 +205,7 @@ class DowntimeAssign(BaseModel):
 _DOWNTIME_SELECT = """
 SELECT d.id, d.machine_id, m.code AS machine_code, m.name AS machine_name, m.line_id,
        d.start_ts, d.end_ts, DATEDIFF(second, d.start_ts, ISNULL(d.end_ts, SYSUTCDATETIME())) AS duration_seconds,
-       d.reason_id, dr.code AS reason_code, dr.name AS reason_name, dr.category,
+       d.reason_id, dr.code AS reason_code, dr.name AS reason_name, dr.category, dr.color AS reason_color,
        d.note, u.username AS assigned_by, d.assigned_at
 FROM dbo.downtime_logs d
 JOIN dbo.machines m ON m.id = d.machine_id

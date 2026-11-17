@@ -44,6 +44,17 @@
   --state-changeover: var(--status-warning);
   --state-unassigned: var(--status-serious);
 
+  /* Duruş nedeni renkleri (Tanımlar → Duruş nedenleri). Durum renklerinden (yeşil, kırmızı, turuncu, sarı,
+     açık mavi, gri) bilerek uzak tonlar; neden adı her zaman yanında yazılır. */
+  --reason-indigo: #3b4bb5;
+  --reason-purple: #7d45c2;
+  --reason-magenta: #b5338f;
+  --reason-pink: #e07aa6;
+  --reason-teal: #12817f;
+  --reason-cyan: #1a9cc0;
+  --reason-brown: #8b5a2b;
+  --reason-olive: #7d7a12;
+
   /* Sıralı (tek ton) mavi rampa — ısı haritası */
   --seq-100: #cde2fb;
   --seq-200: #9ec5f4;
@@ -78,6 +89,14 @@
     --series-7: #9085e9;
     --series-8: #e66767;
     --state-planned: #3987e5;
+    --reason-indigo: #7f8cf0;
+    --reason-purple: #b28af0;
+    --reason-magenta: #e070c4;
+    --reason-pink: #f08ab4;
+    --reason-teal: #2fb5b0;
+    --reason-cyan: #4cc3e3;
+    --reason-brown: #c08a55;
+    --reason-olive: #b5b03a;
   }
 }
 
@@ -104,6 +123,14 @@
   --series-7: #9085e9;
   --series-8: #e66767;
   --state-planned: #3987e5;
+  --reason-indigo: #7f8cf0;
+  --reason-purple: #b28af0;
+  --reason-magenta: #e070c4;
+  --reason-pink: #f08ab4;
+  --reason-teal: #2fb5b0;
+  --reason-cyan: #4cc3e3;
+  --reason-brown: #c08a55;
+  --reason-olive: #b5b03a;
 }
 
 @theme inline {
