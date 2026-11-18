@@ -5,6 +5,7 @@ Tekil makine, is_standalone işaretli tek makineli hattır (ekranda hat seviyesi
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Literal
 
 import pymssql
@@ -232,12 +233,23 @@ class PlcConfigIn(BaseModel):
     protocol: Literal["s7"] = "s7"
     # PLC'yi okuyan edge (ör. makinenin HUBBOX'ı). Boşsa ve tek aktif edge varsa o atanır.
     edge_id: int | None = None
-    host: str = Field(pattern=HOST, max_length=253)
+    host: str = Field(max_length=253, description="IP adresi veya ana bilgisayar adı; port ve şema (http://) yazılmaz")
     port: int = Field(default=102, ge=1, le=65535)
     rack: int = Field(default=0, ge=0, le=7)
     slot: int = Field(default=1, ge=0, le=31)
     poll_ms: int = Field(default=1000, ge=100, le=60000)
     tags: list[TagDefinition]
+
+    @field_validator("host")
+    @classmethod
+    def _host(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("PLC adresini girin (ör. 192.168.10.1)")
+        if not re.fullmatch(HOST, v):
+            hint = " Port ayrı alana yazılır." if ":" in v else ""
+            raise ValueError(f'PLC adresi "{v}" geçerli değil: yalnızca IP adresi veya ana bilgisayar adı yazın (ör. 192.168.10.1).{hint}')
+        return v
 
     @field_validator("tags")
     @classmethod

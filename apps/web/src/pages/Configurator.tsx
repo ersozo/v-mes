@@ -1,6 +1,6 @@
 // PLC konfigüratörü (Zero-Code): hiyerarşi ağacı, makine + tag düzenleme (anlık doğrulama), Node-RED önizleme/deploy.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Building2, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, Plus, Rocket, Rows3, Settings2, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, LayoutGrid, Plus, Rocket, Rows3, Settings2, Trash2 } from "lucide-react";
 import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
@@ -96,7 +96,7 @@ function Tree({ sites, data, sel, onSelect }: { sites: Site[]; data: HierarchyAr
         <div key={site.id} className="mb-2">
           <div className="group flex items-center">
             <button className={item(is("site", site.id))} onClick={() => onSelect({ kind: "site", id: site.id })}>
-              <Building2 className="size-4 text-muted" /> <span className="font-medium">{site.name}</span>
+              <Factory className="size-4 text-muted" /> <span className="font-medium">{site.name}</span>
             </button>
             {addBtn("Alan ekle", () => onSelect({ kind: "area", id: null, parent: site.id }))}
           </div>
@@ -104,7 +104,7 @@ function Tree({ sites, data, sel, onSelect }: { sites: Site[]; data: HierarchyAr
             <div key={a.id} className="mb-1 ml-3">
               <div className="group flex items-center">
                 <button className={item(is("area", a.id))} onClick={() => onSelect({ kind: "area", id: a.id })}>
-                  <Factory className="size-4 text-muted" /> {a.name}
+                  <LayoutGrid className="size-4 text-muted" /> {a.name}
                 </button>
                 {addBtn("Hat veya tekil makine ekle", () => onSelect({ kind: "line", id: null, parent: a.id }))}
               </div>

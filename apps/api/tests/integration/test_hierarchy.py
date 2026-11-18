@@ -138,3 +138,12 @@ def test_line_cannot_move_to_another_site(client, admin, line):
     area = client.post("/api/areas", headers=admin, json={"site_id": other["id"], "slug": unique("a"), "name": "A"}).json()
     r = client.patch(f"/api/lines/{line['id']}", headers=admin, json={"area_id": area["id"]})
     assert r.status_code == 422 and "fabrika" in r.text
+
+
+def test_plc_host_is_trimmed_and_explained(client, admin, line):
+    m = make_machine(client, admin, line, plc={"host": " 192.168.10.21 ", "tags": TAGS})
+    assert m.status_code == 201 and m.json()["plc"]["host"] == "192.168.10.21"
+    r = make_machine(client, admin, line, plc={"host": "192.168.10.21:102", "tags": TAGS})
+    assert r.status_code == 422 and "PLC adresi" in r.text and "Port ayrı alana" in r.text
+    r = make_machine(client, admin, line, plc={"host": "  ", "tags": TAGS})
+    assert r.status_code == 422 and "PLC adresini girin" in r.text
