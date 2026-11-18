@@ -21,6 +21,30 @@ export function useUrlState<T extends string = string>(key: string, fallback: No
   return [value, set];
 }
 
+/**
+ * Birden çok URL parametresini tek seferde değiştirir (null → sil).
+ * İki ``useUrlState`` setter'ını art arda çağırmak işe yaramaz: react-router'ın ``setSearchParams``
+ * güncelleyicisi aynı anda çağrıldığında ikincisi birincinin değişikliğini görmez ve onu ezer.
+ */
+export function useSetUrlParams(): (changes: Record<string, string | null>) => void {
+  const [, setParams] = useSearchParams();
+  return useCallback(
+    (changes) =>
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(changes)) {
+            if (v === null) next.delete(k);
+            else next.set(k, v);
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
+}
+
 /** localStorage'da kullanıcı tercihi (ör. son seçilen grafik türü); erişilemezse varsayılan. */
 export function readPref(key: string): string | null {
   try {

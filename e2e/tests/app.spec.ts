@@ -157,6 +157,37 @@ test.describe("raporlar", () => {
   });
 });
 
+test.describe("rapor filtreleri", () => {
+  test("zaman aralığı düğmeleri ve özel aralık URL'yi günceller", async ({ page }) => {
+    await login(page);
+    await page.goto("/reports");
+    const range = page.getByRole("radiogroup", { name: "Zaman aralığı" });
+    await range.getByRole("radio", { name: "Dün", exact: true }).click();
+    await expect(page).toHaveURL(/preset=yesterday/);
+    await expect(range.getByRole("radio", { name: "Dün", exact: true })).toHaveAttribute("aria-checked", "true");
+
+    // Dönem seçiliyken aralık değişince dönem varsayılana döner ve aralık kaybolmaz
+    await page.getByRole("radiogroup", { name: "Dönem" }).getByRole("radio", { name: "Vardiya" }).click();
+    await expect(page).toHaveURL(/group=shift/);
+    await range.getByRole("radio", { name: "Son 7 gün" }).click();
+    await expect(page).toHaveURL(/preset=last_7_days/);
+    await expect(page).not.toHaveURL(/group=/);
+
+    // Özel: alanlar dolu açılır (son 24 saat) ve değişiklik URL'ye yazılır
+    await range.getByRole("radio", { name: "Özel" }).click();
+    await expect(page).toHaveURL(/preset=custom/);
+    await expect(page).toHaveURL(/[?&]from=/);
+    await expect(page).toHaveURL(/[?&]to=/);
+    await expect(page.getByLabel("Başlangıç")).not.toHaveValue("");
+    await page.getByLabel("Başlangıç").fill("2026-10-19T08:00");
+    await expect(page.getByLabel("Başlangıç")).toHaveValue("2026-10-19T08:00");
+    await expect(page.getByLabel("Bitiş")).not.toHaveValue("");
+
+    await range.getByRole("radio", { name: "Bugün" }).click();
+    await expect(page).not.toHaveURL(/preset=/);
+  });
+});
+
 test.describe("yan panel", () => {
   test("masaüstünde daraltılır, tercih saklanır, menü bağlantıları erişilebilir kalır", async ({ page }) => {
     await login(page);

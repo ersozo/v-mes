@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import { api } from "../lib/api";
 import { isoToLocalInput, localInputToIso } from "../lib/format";
 import type { HierarchyArea } from "../lib/types";
-import { useUrlState } from "../lib/url-state";
+import { useSetUrlParams, useUrlState } from "../lib/url-state";
 import { Checkbox, Input, Segmented, Select } from "./ui";
 
 export const PRESETS = [
@@ -45,10 +45,12 @@ export function useReportFilters(): ReportFilters & {
   setCompare: (v: boolean) => void;
 } {
   const [scopeKey, setScope] = useUrlState("scope", "plant");
-  const [preset, setPresetRaw] = useUrlState("preset", "today");
-  const [from, setFrom] = useUrlState("from", "");
-  const [to, setTo] = useUrlState("to", "");
+  const [preset] = useUrlState("preset", "today");
+  const [from] = useUrlState("from", "");
+  const [to] = useUrlState("to", "");
   const [groupByRaw, setGroupByRaw] = useUrlState<string>("group", "");
+  // Birlikte değişen parametreler tek güncellemede yazılır (bkz. useSetUrlParams)
+  const setParams = useSetUrlParams();
   const [compare, setCompareRaw] = useUrlState("compare", "0");
   const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
 
@@ -84,16 +86,28 @@ export function useReportFilters(): ReportFilters & {
     hierarchy: hierarchy.data ?? [],
     setScope,
     setPreset: (v) => {
-      setPresetRaw(v);
-      setGroupByRaw("");
+      const changes: Record<string, string | null> = { preset: v === "today" ? null : v, group: null };
+      if (v === "custom" && !(from && to)) {
+        // Özel aralık boş açılmasın: son 24 saat (dakikaya yuvarlı)
+        const now = new Date(Math.floor(Date.now() / 60_000) * 60_000);
+        changes.from = new Date(now.getTime() - 86_400_000).toISOString();
+        changes.to = now.toISOString();
+      }
+      setParams(changes);
     },
-    setRange: (f, t) => {
-      setFrom(f);
-      setTo(t);
-    },
+    setRange: (f, t) => setParams({ from: f, to: t }),
     setGroupBy: (v) => setGroupByRaw(v),
     setCompare: (v) => setCompareRaw(v ? "1" : "0"),
   };
+}
+
+/** Alanın herhangi bir yerine tıklanınca takvim açılsın (yalnızca küçük takvim ikonuna değil). */
+function openPicker(e: React.MouseEvent<HTMLInputElement>) {
+  try {
+    e.currentTarget.showPicker();
+  } catch {
+    /* desteklenmiyor veya zaten açık */
+  }
 }
 
 export function FilterBar({ f }: { f: ReturnType<typeof useReportFilters> }) {
@@ -132,6 +146,7 @@ export function FilterBar({ f }: { f: ReturnType<typeof useReportFilters> }) {
             <Input
               type="datetime-local"
               aria-label="Başlangıç"
+              onClick={openPicker}
               className="w-auto"
               value={f.from ? isoToLocalInput(f.from) : ""}
               onChange={(e) => e.target.value && f.setRange(localInputToIso(e.target.value), f.to ?? new Date().toISOString())}
@@ -140,6 +155,7 @@ export function FilterBar({ f }: { f: ReturnType<typeof useReportFilters> }) {
             <Input
               type="datetime-local"
               aria-label="Bitiş"
+              onClick={openPicker}
               className="w-auto"
               value={f.to ? isoToLocalInput(f.to) : ""}
               onChange={(e) => e.target.value && f.setRange(f.from ?? new Date(Date.now() - 86_400_000).toISOString(), localInputToIso(e.target.value))}
