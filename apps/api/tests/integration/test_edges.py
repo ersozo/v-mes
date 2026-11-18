@@ -2,7 +2,7 @@
 
 import pytest
 
-from conftest import make_line_and_machine, unique
+from conftest import default_site_id, make_line_and_machine, unique
 from mes_api.flows import service
 
 TAGS = [{"name": "total_count", "address": "DB200,WORD966", "role": "total_count"}]
@@ -90,7 +90,7 @@ def test_machine_edge_assignment_and_independent_deploys(client, admin):
 
 def test_edge_required_when_multiple_edges(client, admin):
     edge(client, admin, "http://hubbox-b:1880")
-    area = client.post("/api/areas", headers=admin, json={"slug": unique("a"), "name": "A"}).json()
+    area = client.post("/api/areas", headers=admin, json={"site_id": default_site_id(client, admin), "slug": unique("a"), "name": "A"}).json()
     line = client.post("/api/lines", headers=admin, json={"area_id": area["id"], "slug": "h", "name": "H"}).json()
     r = client.post("/api/machines", headers=admin, json={"line_id": line["id"], "code": unique("m"), "name": "x", "state_source": "counter",
                                                            "plc": {"host": "192.168.10.1", "tags": TAGS}})

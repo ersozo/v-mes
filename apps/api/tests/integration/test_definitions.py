@@ -1,4 +1,4 @@
-from conftest import unique
+from conftest import default_site_id, make_site, unique
 
 
 def test_product_and_rates(client, admin):
@@ -14,7 +14,7 @@ def test_product_and_rates(client, admin):
 
 def test_night_shift_with_planned_stop(client, admin):
     r = client.post("/api/shifts", headers=admin, json={
-        "name": unique("Gece"), "start_local": "22:00", "end_local": "06:00", "days_mask": 31,
+        "site_id": default_site_id(client, admin), "name": unique("Gece"), "start_local": "22:00", "end_local": "06:00", "days_mask": 31,
         "planned_stops": [{"name": "Yemek", "start_local": "02:00", "duration_minutes": 30}],
     })
     assert r.status_code == 201, r.text
@@ -24,19 +24,60 @@ def test_night_shift_with_planned_stop(client, admin):
 
 def test_planned_stop_outside_shift_rejected(client, admin):
     r = client.post("/api/shifts", headers=admin, json={
-        "name": unique("Gündüz"), "start_local": "08:00", "end_local": "16:00",
+        "site_id": default_site_id(client, admin), "name": unique("Gündüz"), "start_local": "08:00", "end_local": "16:00",
         "planned_stops": [{"name": "Geç mola", "start_local": "15:45", "duration_minutes": 30}],
     })
     assert r.status_code == 422
 
 
-def test_replace_shift(client, admin):
-    s = client.post("/api/shifts", headers=admin, json={"name": unique("V"), "start_local": "08:00", "end_local": "16:00"}).json()
+def test_replace_shift_history(client, admin):
+    s = client.post("/api/shifts", headers=admin, json={"site_id": default_site_id(client, admin), "name": unique("V"),
+                                                        "start_local": "08:00", "end_local": "16:00"}).json()
+    assert s["valid_from"] is None and len(s["versions"]) == 1
+    # valid_from null → bütün geçmiş yeni saatlerle değişir (tek sürüm kalır)
     r = client.put(f"/api/shifts/{s['id']}", headers=admin, json={
-        "name": s["name"], "start_local": "07:00", "end_local": "15:00",
+        "name": s["name"], "start_local": "07:00", "end_local": "15:00", "valid_from": None,
         "planned_stops": [{"name": "Çay", "start_local": "10:00", "duration_minutes": 15}],
     })
-    assert r.json()["start_local"] == "07:00:00" and len(r.json()["planned_stops"]) == 1
+    assert r.json()["start_local"] == "07:00:00" and len(r.json()["planned_stops"]) == 1 and len(r.json()["versions"]) == 1
+    assert client.put(f"/api/shifts/{s['id']}", headers=admin, json={"name": s["name"], "start_local": "07:00", "end_local": "15:00"}).status_code == 422
+
+
+def test_shift_versions(client, admin):
+    site = default_site_id(client, admin)
+    s = client.post("/api/shifts", headers=admin, json={"site_id": site, "name": unique("V"), "start_local": "08:00", "end_local": "16:00"}).json()
+    # Gelecekte geçerli sürüm: bugünkü saatler değişmez, sürüm listesine eklenir
+    r = client.put(f"/api/shifts/{s['id']}", headers=admin, json={"name": "Yeni ad", "start_local": "07:00", "end_local": "15:00",
+                                                                   "valid_from": "2099-01-01"}).json()
+    assert (r["name"], r["start_local"], r["valid_from"]) == ("Yeni ad", "08:00:00", None)
+    assert [v["valid_from"] for v in r["versions"]] == [None, "2099-01-01"]
+    # Daha erken bir tarihten itibaren yeni saatler → sonraki sürümler silinir
+    r = client.put(f"/api/shifts/{s['id']}", headers=admin, json={"name": "Yeni ad", "start_local": "06:00", "end_local": "14:00",
+                                                                   "valid_from": "2098-06-01"}).json()
+    assert [(v["valid_from"], v["start_local"]) for v in r["versions"]] == [(None, "08:00:00"), ("2098-06-01", "06:00:00")]
+    # Sürüm geri alınabilir; tek sürüm silinemez
+    later = r["versions"][1]["id"]
+    assert len(client.delete(f"/api/shifts/{s['id']}/versions/{later}", headers=admin).json()["versions"]) == 1
+    assert client.delete(f"/api/shifts/{s['id']}/versions/{r['versions'][0]['id']}", headers=admin).status_code == 409
+    assert client.delete(f"/api/shifts/{s['id']}", headers=admin).status_code == 204
+
+
+def test_work_patterns(client, admin, users):
+    site = make_site(client, admin)
+    day = client.post("/api/shifts", headers=admin, json={"site_id": site["id"], "name": "Gündüz", "start_local": "08:00", "end_local": "16:00"}).json()
+    other_site_shift = client.get("/api/shifts", headers=admin, params={"site_id": default_site_id(client, admin)}).json()[0]
+    assert client.post("/api/work-patterns", headers=admin, json={"site_id": site["id"], "name": "x", "shift_ids": [other_site_shift["id"]]}).status_code == 422
+    assert client.post("/api/work-patterns", headers=users["operator"], json={"site_id": site["id"], "name": "x"}).status_code == 403
+    p = client.post("/api/work-patterns", headers=admin, json={"site_id": site["id"], "name": "1 vardiya", "shift_ids": [day["id"], day["id"]]}).json()
+    assert (p["shift_ids"], p["in_use"], p["locked"]) == ([day["id"]], False, False)
+    empty = client.post("/api/work-patterns", headers=admin, json={"site_id": site["id"], "name": "Üretim yok"}).json()
+    assert empty["shift_ids"] == []
+    assert [x["name"] for x in client.get("/api/work-patterns", headers=users["viewer"], params={"site_id": site["id"]}).json()] == ["1 vardiya", "Üretim yok"]
+    # Düzende kullanılan vardiya silinemez
+    r = client.delete(f"/api/shifts/{day['id']}", headers=admin)
+    assert r.status_code == 409 and "1 vardiya" in r.text
+    assert client.patch(f"/api/work-patterns/{p['id']}", headers=admin, json={"shift_ids": []}).json()["shift_ids"] == []
+    assert client.delete(f"/api/work-patterns/{empty['id']}", headers=admin).status_code == 204
 
 
 def test_downtime_reasons(client, admin):

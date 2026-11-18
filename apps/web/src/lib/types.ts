@@ -57,6 +57,8 @@ export interface Line {
   slug: string;
   name: string;
   sort_order: number;
+  /** Tekil makine: tek makineli hat; ekranda hat seviyesi gösterilmez */
+  is_standalone: boolean;
 }
 
 export interface Edge {
@@ -82,8 +84,16 @@ export interface EdgeCheck {
   existing_s7_endpoints?: { address: string; port: string; rack: string; slot: string; cycletime: string; variables: number }[];
 }
 
+export interface Site {
+  id: number;
+  slug: string;
+  name: string;
+  sort_order: number;
+}
+
 export interface Area {
   id: number;
+  site_id: number;
   slug: string;
   name: string;
   sort_order: number;
@@ -230,6 +240,8 @@ export interface LiveOee {
   /** on_plan: bu vardiyada (pencerede) makine(ler)in planlı üretimi var mı */
   summary: Pick<OeeMetrics, "availability" | "performance" | "quality" | "oee" | "total_count" | "planned_seconds" | "run_seconds" | "unattributed_count"> & { on_plan: boolean };
   machines: (LiveOee["summary"] & { machine_id: number; code: string; scrap_count: number })[];
+  /** Fabrika başına mevcut vardiya; birden çok fabrikada her biri kendi vardiyasıyla hesaplanır */
+  sites: { site_id: number | null; site_name: string | null; window: Window; summary: LiveOee["summary"] }[];
 }
 
 export type OrderStatus = "planned" | "running" | "paused" | "done" | "cancelled";
@@ -279,12 +291,6 @@ export interface Downtime {
   off_plan: boolean;
 }
 
-/** Vardiyası özel atanmış makine; listede olmayan makine bütün aktif vardiyalarda çalışır */
-export interface MachineShifts {
-  machine_id: number;
-  shift_ids: number[] | null;
-}
-
 export interface DowntimeReason {
   id: number;
   code: string;
@@ -310,14 +316,57 @@ export interface Rate {
   ideal_cycle_seconds: string | number;
 }
 
-export interface Shift {
-  id: number;
+export interface PlannedStop {
+  id?: number;
   name: string;
+  start_local: string;
+  duration_minutes: number;
+}
+
+export interface ShiftVersion {
+  id: number;
+  /** null → başlangıçtan beri */
+  valid_from: string | null;
   start_local: string;
   end_local: string;
   days_mask: number;
-  is_active: boolean;
-  planned_stops: { id?: number; name: string; start_local: string; duration_minutes: number }[];
+  planned_stops: PlannedStop[];
+}
+
+/** Üst düzey saatler bugün geçerli (yoksa ilk gelecek) sürümündür */
+export interface Shift {
+  id: number;
+  site_id: number;
+  name: string;
+  valid_from: string | null;
+  start_local: string;
+  end_local: string;
+  days_mask: number;
+  planned_stops: PlannedStop[];
+  versions: ShiftVersion[];
+}
+
+/** Fabrikanın vardiyalarından seçilmiş adlı küme; boş → üretim yok */
+export interface WorkPattern {
+  id: number;
+  site_id: number;
+  name: string;
+  sort_order: number;
+  shift_ids: number[];
+  in_use: boolean;
+  /** Başlamış bir planda kullanıldı: vardiyaları değiştirilemez */
+  locked: boolean;
+}
+
+/** Hat planı kaydı: [start_date, end_date] (yerel gün; end_date null → süresiz) */
+export interface LinePlan {
+  id: number;
+  line_id: number;
+  pattern_id: number;
+  start_date: string;
+  end_date: string | null;
+  created_by: string | null;
+  created_at: string;
 }
 
 export interface PlantSettings {

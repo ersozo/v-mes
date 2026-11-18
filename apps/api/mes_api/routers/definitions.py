@@ -1,18 +1,17 @@
-"""Tanımlar: ürünler ve ideal çevrim süreleri, vardiyalar ve planlı duruşlar, duruş nedenleri, fabrika ayarları."""
+"""Tanımlar: ürünler ve ideal çevrim süreleri, duruş nedenleri, fabrika ayarları (vardiyalar: routers/planning.py)."""
 
 from __future__ import annotations
 
-from datetime import time
 from decimal import Decimal
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pymssql
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 from mes_api import crud
-from mes_api.db import execute, fetch_all, fetch_one
+from mes_api.db import execute, fetch_all
 from mes_api.deps import admin_only, any_user, can_configure, get_db
 
 router = APIRouter(prefix="/api", tags=["definitions"])
@@ -163,140 +162,6 @@ def delete_reason(reason_id: int, conn: pymssql.Connection = Depends(get_db)) ->
     crud.delete(conn, "downtime_reasons", reason_id, "Duruş nedeni")
     conn.commit()
     return Response(status_code=204)
-
-
-# --- Vardiyalar ------------------------------------------------------------------
-
-class PlannedStopIn(BaseModel):
-    name: Annotated[str, Field(min_length=1, max_length=50)]
-    start_local: time
-    duration_minutes: int = Field(ge=1, le=480)
-
-
-class PlannedStopOut(PlannedStopIn):
-    id: int
-
-
-class ShiftIn(BaseModel):
-    """Saatler fabrika yerel saatidir. end_local < start_local ise vardiya gece yarısını aşar.
-    days_mask: vardiyanın başladığı günler; bit0 = Pazartesi … bit6 = Pazar."""
-
-    name: Annotated[str, Field(min_length=1, max_length=50)]
-    start_local: time
-    end_local: time
-    days_mask: int = Field(default=127, ge=1, le=127)
-    is_active: bool = True
-    planned_stops: list[PlannedStopIn] = []
-
-    @model_validator(mode="after")
-    def _check(self) -> ShiftIn:
-        if self.start_local == self.end_local:
-            raise ValueError("vardiya başlangıç ve bitiş saati aynı olamaz")
-        length = _minutes_between(self.start_local, self.end_local)
-        for stop in self.planned_stops:
-            offset = _minutes_between(self.start_local, stop.start_local)
-            if offset + stop.duration_minutes > length:
-                raise ValueError(f'"{stop.name}" planlı duruşu vardiya süresinin dışına taşıyor')
-        return self
-
-
-class ShiftOut(BaseModel):
-    id: int
-    name: str
-    start_local: time
-    end_local: time
-    days_mask: int
-    is_active: bool
-    planned_stops: list[PlannedStopOut]
-
-
-def _minutes_between(a: time, b: time) -> int:
-    """a'dan b'ye ileri yönde dakika (gece yarısını aşabilir)."""
-    return ((b.hour * 60 + b.minute) - (a.hour * 60 + a.minute)) % (24 * 60)
-
-
-def _shifts(conn: pymssql.Connection, shift_id: int | None = None) -> list[dict]:
-    where = "WHERE id = %s" if shift_id else ""
-    shifts = fetch_all(conn, f"SELECT id, name, start_local, end_local, days_mask, is_active FROM dbo.shift_definitions {where} ORDER BY start_local",
-                       (shift_id,) if shift_id else None)
-    stops = fetch_all(conn, "SELECT id, shift_definition_id, name, start_local, duration_minutes FROM dbo.planned_stop_definitions ORDER BY start_local")
-    for s in shifts:
-        s["planned_stops"] = [st for st in stops if st["shift_definition_id"] == s["id"]]
-    return shifts
-
-
-def _save_stops(conn: pymssql.Connection, shift_id: int, stops: list[PlannedStopIn]) -> None:
-    execute(conn, "DELETE FROM dbo.planned_stop_definitions WHERE shift_definition_id = %s", (shift_id,))
-    for st in stops:
-        execute(conn, "INSERT INTO dbo.planned_stop_definitions (shift_definition_id, name, start_local, duration_minutes) VALUES (%s, %s, %s, %s)",
-                (shift_id, st.name, st.start_local.isoformat(), st.duration_minutes))
-
-
-@router.get("/shifts", response_model=list[ShiftOut], dependencies=[Depends(any_user)])
-def list_shifts(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
-    return _shifts(conn)
-
-
-@router.post("/shifts", response_model=ShiftOut, status_code=201, dependencies=[Depends(can_configure)])
-def create_shift(body: ShiftIn, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    shift_id = crud.insert(conn, "shift_definitions", body.model_dump(mode="json", exclude={"planned_stops"}))
-    _save_stops(conn, shift_id, body.planned_stops)
-    conn.commit()
-    return _shifts(conn, shift_id)[0]
-
-
-@router.put("/shifts/{shift_id}", response_model=ShiftOut, dependencies=[Depends(can_configure)])
-def replace_shift(shift_id: int, body: ShiftIn, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    crud.get_or_404(conn, "shift_definitions", shift_id, "id", "Vardiya")
-    crud.update(conn, "shift_definitions", shift_id, body.model_dump(mode="json", exclude={"planned_stops"}))
-    _save_stops(conn, shift_id, body.planned_stops)
-    conn.commit()
-    return _shifts(conn, shift_id)[0]
-
-
-@router.delete("/shifts/{shift_id}", status_code=204, dependencies=[Depends(can_configure)])
-def delete_shift(shift_id: int, conn: pymssql.Connection = Depends(get_db)) -> Response:
-    crud.delete(conn, "shift_definitions", shift_id, "Vardiya")
-    conn.commit()
-    return Response(status_code=204)
-
-
-# --- Makine vardiya planı ---------------------------------------------------------------
-
-class MachineShifts(BaseModel):
-    """null → makine bütün aktif vardiyalarda çalışır (varsayılan; sonradan eklenen vardiyalar da dahil)."""
-    shift_ids: list[int] | None
-
-
-class MachineShiftsOut(MachineShifts):
-    machine_id: int
-
-
-@router.get("/machine-shifts", response_model=list[MachineShiftsOut], dependencies=[Depends(any_user)])
-def list_machine_shifts(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
-    """Yalnızca vardiyası özel olarak atanmış makineler; listede olmayan makine bütün vardiyalarda çalışır."""
-    rows = fetch_all(conn, "SELECT machine_id, shift_definition_id FROM dbo.machine_shifts ORDER BY machine_id, shift_definition_id")
-    out: dict[int, list[int]] = {}
-    for r in rows:
-        out.setdefault(r["machine_id"], []).append(r["shift_definition_id"])
-    return [{"machine_id": k, "shift_ids": v} for k, v in out.items()]
-
-
-@router.put("/machine-shifts/{machine_id}", response_model=MachineShiftsOut, dependencies=[Depends(can_configure)])
-def replace_machine_shifts(machine_id: int, body: MachineShifts, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    crud.get_or_404(conn, "machines", machine_id, "id", "Makine")
-    ids = sorted(set(body.shift_ids)) if body.shift_ids is not None else None
-    if ids is not None:
-        if not ids:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "En az bir vardiya seçin; makine hiç çalışmıyorsa pasifleştirin")
-        known = {r["id"] for r in fetch_all(conn, f"SELECT id FROM dbo.shift_definitions WHERE id IN ({', '.join(map(str, ids))})")}
-        if missing := [i for i in ids if i not in known]:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Vardiya bulunamadı: {', '.join(map(str, missing))}")
-    execute(conn, "DELETE FROM dbo.machine_shifts WHERE machine_id = %s", (machine_id,))
-    for shift_id in ids or []:
-        execute(conn, "INSERT INTO dbo.machine_shifts (machine_id, shift_definition_id) VALUES (%s, %s)", (machine_id, shift_id))
-    conn.commit()
-    return {"machine_id": machine_id, "shift_ids": ids}
 
 
 # --- Fabrika ayarları ----------------------------------------------------------------

@@ -1,4 +1,6 @@
-"""ISA-95 hiyerarşisi (alan → hat → makine) ve makine PLC konfigürasyonu."""
+"""ISA-95 hiyerarşisi (fabrika → alan → hat → makine) ve makine PLC konfigürasyonu.
+
+Tekil makine, is_standalone işaretli tek makineli hattır (ekranda hat seviyesi gizlenir)."""
 
 from __future__ import annotations
 
@@ -24,9 +26,76 @@ Name = Annotated[str, Field(min_length=1, max_length=100)]
 HOST = r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
 
 
+# --- Fabrikalar ------------------------------------------------------------------
+
+class SiteIn(BaseModel):
+    slug: Slug
+    name: Name
+    sort_order: int = 0
+
+
+class SitePatch(BaseModel):
+    slug: Slug | None = None
+    name: Name | None = None
+    sort_order: int | None = None
+
+
+class SiteOut(SiteIn):
+    id: int
+
+
+_SITE_COLS = "id, slug, name, sort_order"
+
+
+def resolve_site(conn: pymssql.Connection, site_id: int | None) -> int:
+    """Verilen fabrika (yoksa 404); verilmemişse kurulumdaki tek fabrika (birden çoksa 422)."""
+    if site_id is not None:
+        crud.get_or_404(conn, "sites", site_id, "id", "Fabrika")
+        return site_id
+    rows = fetch_all(conn, "SELECT id FROM dbo.sites")
+    if len(rows) != 1:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Fabrika seçin (site_id)")
+    return int(rows[0]["id"])
+
+
+@router.get("/sites", response_model=list[SiteOut], dependencies=[Depends(any_user)])
+def list_sites(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
+    return fetch_all(conn, f"SELECT {_SITE_COLS} FROM dbo.sites ORDER BY sort_order, id")
+
+
+@router.post("/sites", response_model=SiteOut, status_code=201, dependencies=[Depends(can_configure)])
+def create_site(body: SiteIn, conn: pymssql.Connection = Depends(get_db)) -> dict:
+    new_id = crud.insert(conn, "sites", body.model_dump())
+    conn.commit()
+    return crud.get_or_404(conn, "sites", new_id, _SITE_COLS, "Fabrika")
+
+
+@router.patch("/sites/{site_id}", response_model=SiteOut, dependencies=[Depends(can_configure)])
+def update_site(site_id: int, body: SitePatch, conn: pymssql.Connection = Depends(get_db)) -> dict:
+    crud.get_or_404(conn, "sites", site_id, "id", "Fabrika")
+    crud.update(conn, "sites", site_id, body.model_dump(exclude_unset=True, exclude_none=True))
+    conn.commit()
+    return crud.get_or_404(conn, "sites", site_id, _SITE_COLS, "Fabrika")
+
+
+@router.delete("/sites/{site_id}", status_code=204, dependencies=[Depends(can_configure)])
+def delete_site(site_id: int, conn: pymssql.Connection = Depends(get_db)) -> Response:
+    """Alanı, vardiyası veya çalışma düzeni olan fabrika silinemez (409); son fabrika silinemez."""
+    crud.get_or_404(conn, "sites", site_id, "id", "Fabrika")
+    if fetch_one(conn, "SELECT COUNT(*) AS n FROM dbo.sites")["n"] == 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Kurulumdaki son fabrika silinemez")
+    crud.delete(conn, "sites", site_id, "Fabrika")
+    conn.commit()
+    return Response(status_code=204)
+
+
 # --- Alanlar ------------------------------------------------------------------
 
 class AreaIn(BaseModel):
+    """Alanın fabrikası sonradan değiştirilemez (vardiyalar ve planlar fabrikaya bağlıdır).
+    slug kurulum içinde benzersizdir (UNS topic'inde fabrika yoktur; ör. b1-montaj, b2-montaj)."""
+
+    site_id: int | None = Field(default=None, description="tek fabrikalı kurulumda boş bırakılabilir")
     slug: Slug
     name: Name
     sort_order: int = 0
@@ -40,9 +109,10 @@ class AreaPatch(BaseModel):
 
 class AreaOut(AreaIn):
     id: int
+    site_id: int
 
 
-_AREA_COLS = "id, slug, name, sort_order"
+_AREA_COLS = "id, site_id, slug, name, sort_order"
 
 
 @router.get("/areas", response_model=list[AreaOut], dependencies=[Depends(any_user)])
@@ -52,7 +122,7 @@ def list_areas(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
 
 @router.post("/areas", response_model=AreaOut, status_code=201, dependencies=[Depends(can_configure)])
 def create_area(body: AreaIn, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    new_id = crud.insert(conn, "areas", body.model_dump())
+    new_id = crud.insert(conn, "areas", {**body.model_dump(), "site_id": resolve_site(conn, body.site_id)})
     conn.commit()
     return crud.get_or_404(conn, "areas", new_id, _AREA_COLS, "Alan")
 
@@ -75,24 +145,45 @@ def delete_area(area_id: int, conn: pymssql.Connection = Depends(get_db)) -> Res
 # --- Hatlar -------------------------------------------------------------------
 
 class LineIn(BaseModel):
+    """is_standalone: tekil makine (en fazla bir makine; ekranda hat seviyesi gizlenir)."""
+
     area_id: int
     slug: Slug
     name: Name
     sort_order: int = 0
+    is_standalone: bool = False
 
 
 class LinePatch(BaseModel):
+    """Hat yalnızca aynı fabrikanın alanlarına taşınabilir (planı fabrikanın çalışma düzenlerine bağlıdır)."""
+
     area_id: int | None = None
     slug: Slug | None = None
     name: Name | None = None
     sort_order: int | None = None
+    is_standalone: bool | None = None
 
 
 class LineOut(LineIn):
     id: int
 
 
-_LINE_COLS = "id, area_id, slug, name, sort_order"
+_LINE_COLS = "id, area_id, slug, name, sort_order, is_standalone"
+
+
+def _area_site(conn: pymssql.Connection, area_id: int) -> int:
+    row = fetch_one(conn, "SELECT site_id FROM dbo.areas WHERE id = %s", (area_id,))
+    if row is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Alan bulunamadı")
+    return int(row["site_id"])
+
+
+def _check_standalone_capacity(conn: pymssql.Connection, line_id: int, machine_id: int | None = None) -> None:
+    """Tekil makine hattında makinenin kendisinden başka makine olamaz."""
+    row = fetch_one(conn, """SELECT l.is_standalone, (SELECT COUNT(*) FROM dbo.machines m WHERE m.line_id = l.id AND m.id <> ISNULL(%s, 0)) AS others
+                             FROM dbo.lines l WHERE l.id = %s""", (machine_id, line_id))
+    if row and row["is_standalone"] and row["others"] > 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Tekil makine hattına ikinci bir makine eklenemez")
 
 
 @router.get("/lines", response_model=list[LineOut], dependencies=[Depends(any_user)])
@@ -111,8 +202,15 @@ def create_line(body: LineIn, conn: pymssql.Connection = Depends(get_db)) -> dic
 
 @router.patch("/lines/{line_id}", response_model=LineOut, dependencies=[Depends(can_configure)])
 def update_line(line_id: int, body: LinePatch, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    crud.get_or_404(conn, "lines", line_id, "id", "Hat")
-    crud.update(conn, "lines", line_id, body.model_dump(exclude_unset=True, exclude_none=True))
+    current = crud.get_or_404(conn, "lines", line_id, "id, area_id", "Hat")
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "area_id" in changes and _area_site(conn, changes["area_id"]) != _area_site(conn, current["area_id"]):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Hat başka bir fabrikanın alanına taşınamaz")
+    if changes.get("is_standalone"):
+        count = fetch_one(conn, "SELECT COUNT(*) AS n FROM dbo.machines WHERE line_id = %s", (line_id,))["n"]
+        if count > 1:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Hatta {count} makine var; tekil makine hattında en fazla bir makine olabilir")
+    crud.update(conn, "lines", line_id, changes)
     conn.commit()
     return crud.get_or_404(conn, "lines", line_id, _LINE_COLS, "Hat")
 
@@ -285,6 +383,7 @@ def get_machine(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -> 
 def create_machine(body: MachineIn, user: TokenUser = Depends(can_configure), conn: pymssql.Connection = Depends(get_db)) -> dict:
     if body.plc:
         _require_roles(body.plc.tags, body.state_source, body.scrap_source)
+    _check_standalone_capacity(conn, body.line_id)
     machine_id = crud.insert(conn, "machines", body.model_dump(exclude={"plc"}))
     if body.plc:
         _save_plc(conn, machine_id, body.plc, user.id)
@@ -301,6 +400,8 @@ def update_machine(machine_id: int, body: MachinePatch, _: TokenUser = Depends(c
     if plc and ("state_source" in changes or "scrap_source" in changes):
         _require_roles(plc["tags"], changes.get("state_source", current["state_source"]),
                        changes.get("scrap_source", current["scrap_source"]))
+    if "line_id" in changes:
+        _check_standalone_capacity(conn, changes["line_id"], machine_id)
     crud.update(conn, "machines", machine_id, changes, touch_updated_at=True)
     conn.commit()
     return get_machine(machine_id, conn)
@@ -362,7 +463,7 @@ def validate_plc(machine_id: int, body: dict, conn: pymssql.Connection = Depends
 
 @router.get("/hierarchy", dependencies=[Depends(any_user)])
 def hierarchy(conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
-    """Alan → hat → makine ağacı (canlı panel ve konfigüratör için)."""
+    """Alan → hat → makine ağacı (canlı panel ve konfigüratör için). Alanlar site_id taşır; fabrikalar /api/sites."""
     areas = fetch_all(conn, f"SELECT {_AREA_COLS} FROM dbo.areas ORDER BY sort_order, name")
     lines = fetch_all(conn, f"SELECT {_LINE_COLS} FROM dbo.lines ORDER BY sort_order, name")
     machines = fetch_all(conn, _MACHINE_SELECT + " ORDER BY m.sort_order, m.code")

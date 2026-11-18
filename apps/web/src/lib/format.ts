@@ -84,3 +84,20 @@ export function isoToLocalInput(iso: string): string {
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
+
+/** Fabrika yerel saatinde bugünün tarihi ("YYYY-MM-DD"). */
+export function todayLocal(now = new Date()): string {
+  return isoToLocalInput(now.toISOString()).slice(0, 10);
+}
+
+/** "YYYY-MM-DD" yerel günü "12.11.2026" olarak (saat dilimi dönüşümü yok). */
+export function dayText(d: string): string {
+  return d.split("-").reverse().join(".");
+}
+
+/** "YYYY-MM-DD" gününe n gün ekler (takvim günü; saat dilimi yok). */
+export function addDays(d: string, n: number): string {
+  const t = new Date(d + "T00:00:00Z");
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}

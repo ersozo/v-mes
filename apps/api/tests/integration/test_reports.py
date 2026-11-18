@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import make_line_and_machine, unique
+from conftest import make_line_and_machine, make_site, unique
 
 DAY = 12  # 2026-10-12 Pazartesi; yerel 08:00–16:00 = UTC 05:00–13:00
 
@@ -14,27 +14,18 @@ def utc(h, m=0):
 
 
 @pytest.fixture
-def isolated_shift(client, admin, db):
-    """Test süresince yalnızca bilinen tek vardiya aktif olsun."""
-    with db.cursor() as cur:
-        cur.execute("SELECT id FROM dbo.shift_definitions WHERE is_active = 1")
-        active = [r["id"] for r in cur.fetchall()]
-        cur.execute("UPDATE dbo.shift_definitions SET is_active = 0")
-    db.commit()
-    s = client.post("/api/shifts", headers=admin, json={"name": unique("Gündüz"), "start_local": "08:00", "end_local": "16:00",
+def isolated_shift(client, admin):
+    """Kendi fabrikasında tek vardiya: başka testlerin vardiyaları senaryoyu etkilemez."""
+    site = make_site(client, admin)
+    s = client.post("/api/shifts", headers=admin, json={"site_id": site["id"], "name": "Gündüz", "start_local": "08:00", "end_local": "16:00",
                                                         "planned_stops": [{"name": "Yemek", "start_local": "12:00", "duration_minutes": 30}]}).json()
     client.patch("/api/settings", headers=admin, json={"timezone": "Europe/Istanbul"})
-    yield s
-    with db.cursor() as cur:
-        cur.execute("DELETE FROM dbo.shift_definitions WHERE id = %s", (s["id"],))
-        if active:
-            cur.execute(f"UPDATE dbo.shift_definitions SET is_active = 1 WHERE id IN ({', '.join(map(str, active))})")
-    db.commit()
+    return s
 
 
 @pytest.fixture
 def scenario(client, admin, db, isolated_shift):
-    m = make_line_and_machine(client, admin, scrap_source="plc")
+    m = make_line_and_machine(client, admin, site_id=isolated_shift["site_id"], scrap_source="plc")
     p = client.post("/api/products", headers=admin, json={"code": unique("p"), "name": "Ürün"}).json()
     client.put(f"/api/products/{p['id']}/rates", headers=admin, json=[{"machine_id": m["id"], "ideal_cycle_seconds": 30}])
     reasons = {r["code"]: r["id"] for r in client.get("/api/downtime-reasons", headers=admin).json()}
@@ -94,48 +85,64 @@ def test_downtime_pareto(client, users, scenario):
     assert (r["excluded_count"], r["excluded_seconds"]) == (0, 0)
 
 
-def test_machine_shift_plan(client, admin, users, scenario, isolated_shift, db):
-    mid = scenario["id"]
+def test_line_plan(client, admin, users, scenario, isolated_shift):
+    mid, line_id, site_id = scenario["id"], scenario["line_id"], isolated_shift["site_id"]
     q = f"scope=machine&id={mid}&{WINDOW}"
     before = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
     assert before["planned_seconds"] == 420 * 60
 
-    # Başka bir vardiyaya atanan makinenin gündüz vardiyası plan dışıdır
-    with db.cursor() as cur:
-        cur.execute("INSERT INTO dbo.shift_definitions (name, start_local, end_local, days_mask, is_active) OUTPUT inserted.id "
-                    "VALUES (%s, '20:00', '21:00', 127, 0)", (unique("Pasif"),))
-        other = cur.fetchone()["id"]
-    db.commit()
-    assert client.put(f"/api/machine-shifts/{mid}", headers=users["operator"], json={"shift_ids": [other]}).status_code == 403
-    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": []}).status_code == 422
-    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [999999]}).status_code == 422
-    r = client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [other, other]})
-    assert r.status_code == 200 and r.json() == {"machine_id": mid, "shift_ids": [other]}
-    assert {"machine_id": mid, "shift_ids": [other]} in client.get("/api/machine-shifts", headers=users["viewer"]).json()
+    evening = client.post("/api/shifts", headers=admin, json={"site_id": site_id, "name": "Akşam", "start_local": "20:00", "end_local": "21:00"}).json()
+    only_evening = client.post("/api/work-patterns", headers=admin, json={"site_id": site_id, "name": "Akşam", "shift_ids": [evening["id"]]}).json()
+    day = client.post("/api/work-patterns", headers=admin, json={"site_id": site_id, "name": "Gündüz", "shift_ids": [isolated_shift["id"]]}).json()
+    foreign = client.post("/api/work-patterns", headers=admin, json={"site_id": make_site(client, admin)["id"], "name": "Yabancı"}).json()
 
+    def apply(pattern_id, start="2026-10-12", end="2026-10-12", headers=admin):
+        return client.post("/api/line-plans/apply", headers=headers,
+                           json={"line_ids": [line_id], "pattern_id": pattern_id, "start_date": start, "end_date": end})
+
+    assert apply(only_evening["id"], headers=users["operator"]).status_code == 403
+    assert apply(foreign["id"]).status_code == 422
+    assert apply(only_evening["id"], end="2026-10-11").status_code == 422
+
+    # O gün yalnızca akşam vardiyası planlı → gündüzdeki her şey plan dışı (akşamın verisi yok → planlı süreye girmez)
+    r = apply(only_evening["id"])
+    assert r.status_code == 200 and [(x["start_date"], x["end_date"], x["created_by"]) for x in r.json()] == [("2026-10-12", "2026-10-12", "admin")]
     s = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
-    assert s["planned_seconds"] == 0 and s["oee"] is None and s["unplanned_downtime_seconds"] == 0
+    assert (s["planned_seconds"], s["no_data_seconds"], s["unplanned_downtime_seconds"]) == (0, 3600, 0)
     p = client.get(f"/api/reports/downtime-pareto?{q}", headers=users["viewer"]).json()
     assert p["total_seconds"] == 0 and p["excluded_count"] == 4
     t = client.get(f"/api/reports/state-timeline?{q}", headers=users["viewer"]).json()["machines"][0]
-    assert t["plan"] == [] and t["breaks"] == []
+    assert t["plan"] == [{"from": "2026-10-12T17:00:00Z", "to": "2026-10-12T18:00:00Z"}] and t["breaks"] == []
     dts = client.get(f"/api/downtimes?machine_id={mid}", headers=users["viewer"]).json()
     assert len(dts) == 4 and all(d["off_plan"] for d in dts)
 
-    # Gündüz vardiyasına atanınca varsayılanla aynı sonuç
-    client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": [isolated_shift["id"]]})
+    # Gündüz düzeni → plansız günle aynı sonuç (akşam vardiyası artık plan dışı)
+    apply(day["id"], end=None)
     assert client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"] == before
     t = client.get(f"/api/reports/state-timeline?{q}", headers=users["viewer"]).json()["machines"][0]
     assert t["plan"] == [{"from": "2026-10-12T05:00:00Z", "to": "2026-10-12T13:00:00Z"}]
     assert t["breaks"] == [{"name": "Yemek", "from": "2026-10-12T09:00:00Z", "to": "2026-10-12T09:30:00Z"}]
     assert not any(d["off_plan"] for d in client.get(f"/api/downtimes?machine_id={mid}", headers=users["viewer"]).json())
+    plans = client.get("/api/line-plans", headers=users["viewer"], params={"line_id": line_id}).json()
+    assert [(x["start_date"], x["end_date"]) for x in plans] == [("2026-10-12", None)]
 
-    # null → atama kaldırılır (bütün vardiyalar)
-    assert client.put(f"/api/machine-shifts/{mid}", headers=admin, json={"shift_ids": None}).json()["shift_ids"] is None
-    assert mid not in {x["machine_id"] for x in client.get("/api/machine-shifts", headers=users["viewer"]).json()}
-    with db.cursor() as cur:
-        cur.execute("DELETE FROM dbo.shift_definitions WHERE id = %s", (other,))
-    db.commit()
+    # Başlamış planda kullanılan düzenin vardiyaları değişemez, düzen silinemez
+    assert client.patch(f"/api/work-patterns/{day['id']}", headers=admin, json={"shift_ids": [evening["id"]]}).status_code == 409
+    assert client.patch(f"/api/work-patterns/{day['id']}", headers=admin, json={"name": "Gündüz (1V)"}).status_code == 200
+    assert client.delete(f"/api/work-patterns/{day['id']}", headers=admin).status_code == 409
+
+    # Vardiya saati o günden itibaren değişirse plan yeni saatleri kullanır; sürüm geri alınınca eski saatler döner
+    v = client.put(f"/api/shifts/{isolated_shift['id']}", headers=admin, json={"name": "Gündüz", "start_local": "09:00", "end_local": "17:00",
+                                                                                 "valid_from": "2026-10-12"}).json()
+    t = client.get(f"/api/reports/state-timeline?{q}", headers=users["viewer"]).json()["machines"][0]
+    assert t["plan"] == [{"from": "2026-10-12T06:00:00Z", "to": "2026-10-12T14:00:00Z"}] and t["breaks"] == []
+    client.delete(f"/api/shifts/{isolated_shift['id']}/versions/{v['versions'][-1]['id']}", headers=admin)
+    assert client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"] == before
+
+    # Plan kaldırılınca bütün vardiyalara döner (gündüz + akşam)
+    assert apply(None, end=None).json() == []
+    s = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
+    assert (s["planned_seconds"], s["no_data_seconds"]) == (420 * 60, 3600)
 
 
 def test_downtime_pareto_reports_out_of_shift(client, users, scenario, db):
@@ -172,13 +179,21 @@ def test_csv_export(client, users, scenario):
     assert o.text.count("\n") == 25
 
 
-def test_window_validation_and_presets(client, users, isolated_shift):
+def test_window_validation_and_presets(client, admin, users, isolated_shift):
     assert client.get("/api/oee?from=2026-10-12T00:00:00Z", headers=users["viewer"]).status_code == 422
     assert client.get("/api/oee?from=2026-10-12T00:00:00Z&to=2026-10-11T00:00:00Z", headers=users["viewer"]).status_code == 422
     assert client.get("/api/oee?preset=today&group_by=hour", headers=users["viewer"]).status_code == 200
     assert client.get("/api/oee?preset=bogus", headers=users["viewer"]).status_code == 422
     assert client.get("/api/oee?scope=machine&preset=today", headers=users["viewer"]).status_code == 422
     assert client.get("/api/oee/live", headers=users["viewer"]).status_code == 200
+    # Birden çok fabrika varken vardiya bazlı görünüm fabrika ister; canlı özet fabrika başına hesaplanır
+    make_site(client, admin)
+    assert client.get("/api/oee?preset=current_shift", headers=users["viewer"]).status_code == 422
+    assert client.get("/api/oee?preset=today&group_by=shift", headers=users["viewer"]).status_code == 422
+    assert client.get(f"/api/oee?scope=site&id={isolated_shift['site_id']}&preset=today&group_by=shift", headers=users["viewer"]).status_code == 200
+    live = client.get("/api/oee/live", headers=users["viewer"]).json()
+    sites = client.get("/api/sites", headers=users["viewer"]).json()
+    assert [x["site_id"] for x in live["sites"]] == [x["id"] for x in sites] and live["window"] == live["sites"][0]["window"]
 
 
 def test_stations_run_ratio_and_bottleneck(client, admin, users, db):

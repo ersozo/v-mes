@@ -1,15 +1,15 @@
 // PLC konfigüratörü (Zero-Code): hiyerarşi ağacı, makine + tag düzenleme (anlık doğrulama), Node-RED önizleme/deploy.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, Plus, Rocket, Rows3, Trash2 } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, Plus, Rocket, Rows3, Settings2, Trash2 } from "lucide-react";
 import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
 import { api } from "../lib/api";
 import { dateTime } from "../lib/format";
-import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, PlcConfig, Tag, TagRole } from "../lib/types";
+import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, PlcConfig, Site, Tag, TagRole } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
-type Sel = { kind: "area" | "line" | "machine"; id: number | null; parent?: number };
+type Sel = { kind: "site" | "area" | "line" | "machine"; id: number | null; parent?: number };
 
 const ROLE_LABEL: Record<TagRole, string> = {
   total_count: "Toplam sayaç",
@@ -29,12 +29,13 @@ const ROLE_HINT: Record<TagRole, string> = {
 
 function parseSel(v: string): Sel | null {
   const [kind, id, parent] = v.split(":");
-  if (kind !== "area" && kind !== "line" && kind !== "machine") return null;
+  if (kind !== "site" && kind !== "area" && kind !== "line" && kind !== "machine") return null;
   return { kind, id: id === "new" ? null : Number(id), ...(parent ? { parent: Number(parent) } : {}) };
 }
 
 export function ConfiguratorPage() {
   const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
+  const sites = useQuery({ queryKey: ["sites"], queryFn: () => api<Site[]>("/api/sites") });
   const [selRaw, setSelRaw] = useUrlState("sel", "");
   const sel = parseSel(selRaw);
   const select = (s: Sel) => setSelRaw(`${s.kind}:${s.id ?? "new"}${s.parent ? `:${s.parent}` : ""}`);
@@ -45,7 +46,7 @@ export function ConfiguratorPage() {
       <DeployPanel />
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[300px_1fr]">
         <Card className="p-2">
-          {hierarchy.isLoading ? <Spinner /> : <Tree data={hierarchy.data ?? []} sel={sel} onSelect={select} />}
+          {hierarchy.isLoading || sites.isLoading ? <Spinner /> : <Tree sites={sites.data ?? []} data={hierarchy.data ?? []} sel={sel} onSelect={select} />}
         </Card>
         <div>
           {!sel ? (
@@ -54,10 +55,17 @@ export function ConfiguratorPage() {
                 Yeni bir makine eklemek için hattın yanındaki + düğmesini kullanın.
               </Empty>
             </Card>
+          ) : hierarchy.isLoading || sites.isLoading ? (
+            // Formlar ilk değerlerini bir kez okur: veri gelmeden açılırsa boş kalır
+            <Spinner />
+          ) : sel.kind === "site" ? (
+            <SiteForm key={selRaw} id={sel.id} sites={sites.data ?? []} onSaved={(id) => select({ kind: "site", id })} onDeleted={() => setSelRaw("")} />
           ) : sel.kind === "area" ? (
-            <AreaForm key={selRaw} id={sel.id} onSaved={(id) => select({ kind: "area", id })} onDeleted={() => setSelRaw("")} data={hierarchy.data ?? []} />
+            <AreaForm key={selRaw} id={sel.id} siteId={sel.parent} sites={sites.data ?? []} onSaved={(id) => select({ kind: "area", id })} onDeleted={() => setSelRaw("")} data={hierarchy.data ?? []} />
           ) : sel.kind === "line" ? (
-            <LineForm key={selRaw} id={sel.id} areaId={sel.parent} data={hierarchy.data ?? []} onSaved={(id) => select({ kind: "line", id })} onDeleted={() => setSelRaw("")} />
+            <LineForm key={selRaw} id={sel.id} areaId={sel.parent} data={hierarchy.data ?? []} onDeleted={() => setSelRaw("")}
+              // Yeni tekil makine hattından sonra doğrudan makinesini ekle
+              onSaved={(id, addMachine) => select(addMachine ? { kind: "machine", id: null, parent: id } : { kind: "line", id })} />
           ) : (
             <MachineForm key={selRaw} id={sel.id} lineId={sel.parent} data={hierarchy.data ?? []} onSaved={(id) => select({ kind: "machine", id })} onDeleted={() => setSelRaw("")} />
           )}
@@ -67,46 +75,82 @@ export function ConfiguratorPage() {
   );
 }
 
-function Tree({ data, sel, onSelect }: { data: HierarchyArea[]; sel: Sel | null; onSelect: (s: Sel) => void }) {
+function Tree({ sites, data, sel, onSelect }: { sites: Site[]; data: HierarchyArea[]; sel: Sel | null; onSelect: (s: Sel) => void }) {
   const is = (k: Sel["kind"], id: number) => sel?.kind === k && sel.id === id;
   const item = (active: boolean) =>
     cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-2", active && "bg-surface-2 font-medium");
-  const addBtn = (label: string, onClick: () => void) => (
+  const addBtn = (label: string, onClick: () => void, icon = <Plus className="size-3.5" />) => (
     <button onClick={onClick} className="rounded p-1 text-muted opacity-0 group-hover:opacity-100 hover:bg-surface hover:text-ink focus:opacity-100" title={label} aria-label={label}>
-      <Plus className="size-3.5" />
+      {icon}
     </button>
+  );
+  const machineLabel = (m: HierarchyArea["lines"][number]["machines"][number]) => (
+    <>
+      <span className={cn(!m.is_active && "text-muted line-through")}>{m.code}</span>
+      {!m.has_plc_config && <AlertTriangle className="ml-auto size-3.5 text-[var(--status-serious)]" aria-label="PLC konfigürasyonu yok" />}
+    </>
   );
   return (
     <nav aria-label="Hiyerarşi" className="text-[13px]">
-      {data.map((a) => (
-        <div key={a.id} className="mb-1">
+      {sites.map((site) => (
+        <div key={site.id} className="mb-2">
           <div className="group flex items-center">
-            <button className={item(is("area", a.id))} onClick={() => onSelect({ kind: "area", id: a.id })}>
-              <Factory className="size-4 text-muted" /> {a.name}
+            <button className={item(is("site", site.id))} onClick={() => onSelect({ kind: "site", id: site.id })}>
+              <Building2 className="size-4 text-muted" /> <span className="font-medium">{site.name}</span>
             </button>
-            {addBtn("Hat ekle", () => onSelect({ kind: "line", id: null, parent: a.id }))}
+            {addBtn("Alan ekle", () => onSelect({ kind: "area", id: null, parent: site.id }))}
           </div>
-          {a.lines.map((l) => (
-            <div key={l.id} className="ml-4">
+          {data.filter((a) => a.site_id === site.id).map((a) => (
+            <div key={a.id} className="mb-1 ml-3">
               <div className="group flex items-center">
-                <button className={item(is("line", l.id))} onClick={() => onSelect({ kind: "line", id: l.id })}>
-                  <Rows3 className="size-4 text-muted" /> {l.name}
+                <button className={item(is("area", a.id))} onClick={() => onSelect({ kind: "area", id: a.id })}>
+                  <Factory className="size-4 text-muted" /> {a.name}
                 </button>
-                {addBtn("Makine ekle", () => onSelect({ kind: "machine", id: null, parent: l.id }))}
+                {addBtn("Hat veya tekil makine ekle", () => onSelect({ kind: "line", id: null, parent: a.id }))}
               </div>
-              {l.machines.map((m) => (
-                <button key={m.id} className={cn(item(is("machine", m.id)), "ml-4 w-[calc(100%-1rem)]")} onClick={() => onSelect({ kind: "machine", id: m.id })}>
-                  <ChevronRight className="size-3.5 text-muted" />
-                  <span className={cn(!m.is_active && "text-muted line-through")}>{m.code}</span>
-                  {!m.has_plc_config && <AlertTriangle className="ml-auto size-3.5 text-[var(--status-serious)]" aria-label="PLC konfigürasyonu yok" />}
-                </button>
-              ))}
+              {a.lines.map((l) => {
+                // Tekil makine: hat seviyesi gizlenir; makine doğrudan alanın altında
+                if (l.is_standalone) {
+                  const m = l.machines[0];
+                  return (
+                    <div key={l.id} className="group ml-4 flex items-center">
+                      {m ? (
+                        <button className={item(is("machine", m.id))} onClick={() => onSelect({ kind: "machine", id: m.id })}>
+                          <Cpu className="size-4 text-muted" /> {machineLabel(m)}
+                        </button>
+                      ) : (
+                        <button className={item(is("line", l.id))} onClick={() => onSelect({ kind: "line", id: l.id })}>
+                          <Cpu className="size-4 text-muted" /> <span className="text-muted">{l.name} (makine yok)</span>
+                        </button>
+                      )}
+                      {m ? addBtn("Tekil makine ayarları (UNS adı)", () => onSelect({ kind: "line", id: l.id }), <Settings2 className="size-3.5" />)
+                        : addBtn("Makine ekle", () => onSelect({ kind: "machine", id: null, parent: l.id }))}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={l.id} className="ml-4">
+                    <div className="group flex items-center">
+                      <button className={item(is("line", l.id))} onClick={() => onSelect({ kind: "line", id: l.id })}>
+                        <Rows3 className="size-4 text-muted" /> {l.name}
+                      </button>
+                      {addBtn("Makine ekle", () => onSelect({ kind: "machine", id: null, parent: l.id }))}
+                    </div>
+                    {l.machines.map((m) => (
+                      <button key={m.id} className={cn(item(is("machine", m.id)), "ml-4 w-[calc(100%-1rem)]")} onClick={() => onSelect({ kind: "machine", id: m.id })}>
+                        <ChevronRight className="size-3.5 text-muted" />
+                        {machineLabel(m)}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>
       ))}
-      <Button size="sm" variant="ghost" className="mt-2 w-full" icon={<Plus className="size-4" />} onClick={() => onSelect({ kind: "area", id: null })}>
-        Alan ekle
+      <Button size="sm" variant="ghost" className="mt-2 w-full" icon={<Plus className="size-4" />} onClick={() => onSelect({ kind: "site", id: null })}>
+        Fabrika ekle
       </Button>
     </nav>
   );
@@ -158,37 +202,74 @@ function FormCard({ title, children, onSave, saving, error, onDelete, deleting, 
   );
 }
 
-function AreaForm({ id, data, onSaved, onDeleted }: { id: number | null; data: HierarchyArea[]; onSaved: (id: number) => void; onDeleted: () => void }) {
-  const area = data.find((a) => a.id === id);
-  const [form, setForm] = useState({ slug: area?.slug ?? "", name: area?.name ?? "", sort_order: area?.sort_order ?? 0 });
-  const save = useSave("/api/areas", id, onSaved);
-  const del = useDelete(`/api/areas/${id}`, onDeleted);
+function SiteForm({ id, sites, onSaved, onDeleted }: { id: number | null; sites: Site[]; onSaved: (id: number) => void; onDeleted: () => void }) {
+  const site = sites.find((x) => x.id === id);
+  const [form, setForm] = useState({ slug: site?.slug ?? "", name: site?.name ?? "", sort_order: site?.sort_order ?? sites.length });
+  const save = useSave("/api/sites", id, onSaved);
+  const del = useDelete(`/api/sites/${id}`, onDeleted);
   return (
-    <FormCard title={id ? `Alan: ${area?.name}` : "Yeni alan"} onSave={() => save.mutate(form)} saving={save.isPending} error={save.error}
-      onDelete={id ? () => del.mutate() : undefined} deleting={del.isPending} deleteError={del.error}>
+    <FormCard title={id ? `Fabrika: ${site?.name}` : "Yeni fabrika"} onSave={() => save.mutate(form)} saving={save.isPending} error={save.error}
+      onDelete={id && sites.length > 1 ? () => del.mutate() : undefined} deleting={del.isPending} deleteError={del.error}>
+      <p className="text-ink-2">Vardiyalar ve çalışma düzenleri fabrika bazındadır. Aynı sunucuda yalnızca tek fabrika varsa raporlarda fabrika seviyesi gösterilmez.</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Ad">{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
-        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire — topic yolunda kullanılır">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
+        <Field label="Kısa ad" hint="küçük harf, rakam, tire (ör. buzdolabi-2)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
       </div>
     </FormCard>
   );
 }
 
-function LineForm({ id, areaId, data, onSaved, onDeleted }: { id: number | null; areaId?: number; data: HierarchyArea[]; onSaved: (id: number) => void; onDeleted: () => void }) {
-  const line: Line | undefined = data.flatMap((a) => a.lines).find((l) => l.id === id);
-  const [form, setForm] = useState({ area_id: line?.area_id ?? areaId ?? data[0]?.id ?? 0, slug: line?.slug ?? "", name: line?.name ?? "", sort_order: line?.sort_order ?? 0 });
-  const save = useSave("/api/lines", id, onSaved);
-  const del = useDelete(`/api/lines/${id}`, onDeleted);
+function AreaForm({ id, siteId, sites, data, onSaved, onDeleted }: {
+  id: number | null; siteId?: number; sites: Site[]; data: HierarchyArea[]; onSaved: (id: number) => void; onDeleted: () => void;
+}) {
+  const area = data.find((a) => a.id === id);
+  const [form, setForm] = useState({ site_id: area?.site_id ?? siteId ?? sites[0]?.id ?? 0, slug: area?.slug ?? "", name: area?.name ?? "", sort_order: area?.sort_order ?? 0 });
+  const save = useSave("/api/areas", id, onSaved);
+  const del = useDelete(`/api/areas/${id}`, onDeleted);
+  // Alanın fabrikası sonradan değişmez (vardiyalar ve planlar fabrikaya bağlı)
+  const body = id ? { slug: form.slug, name: form.name, sort_order: form.sort_order } : form;
   return (
-    <FormCard title={id ? `Hat: ${line?.name}` : "Yeni hat"} onSave={() => save.mutate(form)} saving={save.isPending} error={save.error}
+    <FormCard title={id ? `Alan: ${area?.name}` : "Yeni alan"} onSave={() => save.mutate(body)} saving={save.isPending} error={save.error}
       onDelete={id ? () => del.mutate() : undefined} deleting={del.isPending} deleteError={del.error}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Alan">{(fid) => (
-          <Select id={fid} value={form.area_id} onChange={(e) => setForm({ ...form, area_id: Number(e.target.value) })}>
-            {data.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        <Field label="Fabrika" hint={id ? "Alanın fabrikası değiştirilemez" : undefined}>{(fid) => (
+          <Select id={fid} value={form.site_id} disabled={!!id} onChange={(e) => setForm({ ...form, site_id: Number(e.target.value) })}>
+            {sites.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </Select>
         )}</Field>
         <Field label="Ad">{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
+        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire — topic yolunda kullanılır; sunucu içinde benzersiz (ör. b2-mekanik-imalat)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
+      </div>
+    </FormCard>
+  );
+}
+
+function LineForm({ id, areaId, data, onSaved, onDeleted }: {
+  id: number | null; areaId?: number; data: HierarchyArea[]; onSaved: (id: number, addMachine: boolean) => void; onDeleted: () => void;
+}) {
+  const line: Line | undefined = data.flatMap((a) => a.lines).find((l) => l.id === id);
+  const [form, setForm] = useState({
+    area_id: line?.area_id ?? areaId ?? data[0]?.id ?? 0, slug: line?.slug ?? "", name: line?.name ?? "", sort_order: line?.sort_order ?? 0,
+    is_standalone: line?.is_standalone ?? false,
+  });
+  const save = useSave("/api/lines", id, (saved) => onSaved(saved, !id && form.is_standalone));
+  const del = useDelete(`/api/lines/${id}`, onDeleted);
+  // Hat yalnızca kendi fabrikasının alanlarına taşınabilir
+  const siteId = data.find((a) => a.id === (line?.area_id ?? form.area_id))?.site_id;
+  const areas = id ? data.filter((a) => a.site_id === siteId) : data;
+  const kind = form.is_standalone ? "Tekil makine" : "Hat";
+  return (
+    <FormCard title={id ? `${kind}: ${line?.name}` : `Yeni ${kind.toLowerCase()}`} onSave={() => save.mutate(form)} saving={save.isPending} error={save.error}
+      onDelete={id ? () => del.mutate() : undefined} deleting={del.isPending} deleteError={del.error}>
+      <Checkbox label="Tekil makine (hatta bağlı olmayan tek makine; hat seviyesi gösterilmez)" checked={form.is_standalone}
+        onChange={(e) => setForm({ ...form, is_standalone: e.target.checked })} />
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field label="Alan">{(fid) => (
+          <Select id={fid} value={form.area_id} onChange={(e) => setForm({ ...form, area_id: Number(e.target.value) })}>
+            {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </Select>
+        )}</Field>
+        <Field label="Ad" hint={form.is_standalone ? "Vardiya planında görünen ad (genellikle makinenin adı)" : undefined}>{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
         <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
       </div>
     </FormCard>
@@ -270,7 +351,7 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
         <Field label="Ad">{(fid) => <Input id={fid} value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} />}</Field>
         <Field label="Hat">{(fid) => (
           <Select id={fid} value={m.line_id} onChange={(e) => setM({ ...m, line_id: Number(e.target.value) })}>
-            {lines.map((l) => <option key={l.id} value={l.id}>{l.areaName} / {l.name}</option>)}
+            {lines.map((l) => <option key={l.id} value={l.id}>{l.areaName} / {l.name}{l.is_standalone ? " (tekil makine)" : ""}</option>)}
           </Select>
         )}</Field>
         <Field label="Çalışma durumu kaynağı">{(fid) => (

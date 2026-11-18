@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
+import { SitePicker, useSiteParam } from "../components/SitePicker";
 import { CategoryTag, REASON_COLORS, reasonColor } from "../components/state";
 import { Badge, Button, Card, Checkbox, cn, Dialog, ErrorBox, Field, Input, PageHeader, Segmented, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
-import type { DowntimeReason, HierarchyArea, MachineShifts, PlantSettings, Product, Rate, ReasonColor, Shift } from "../lib/types";
+import { dayText, todayLocal } from "../lib/format";
+import type { DowntimeReason, HierarchyArea, PlannedStop, PlantSettings, Product, Rate, ReasonColor, Shift, ShiftVersion, WorkPattern } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
 type Tab = "products" | "shifts" | "reasons" | "settings";
@@ -131,143 +134,187 @@ function ProductDialog({ product, onClose }: { product: Product | "new" | null; 
   );
 }
 
-// --- Vardiyalar ------------------------------------------------------------------
+// --- Vardiyalar ve çalışma düzenleri ---------------------------------------------
 
 const DAYS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 
+const hhmm = (t: string) => t.slice(0, 5);
+const stopsText = (stops: PlannedStop[]) => stops.map((p) => `${p.name} ${hhmm(p.start_local)} (${p.duration_minutes} dk)`).join(", ") || "—";
+const versionText = (v: Pick<ShiftVersion, "start_local" | "end_local" | "days_mask">) =>
+  `${hhmm(v.start_local)}–${hhmm(v.end_local)} · ${DAYS.filter((_, i) => v.days_mask & (1 << i)).join(", ")}`;
+const validText = (d: string | null) => (d ? `${dayText(d)} tarihinden itibaren` : "Başlangıçtan beri");
+
 function Shifts() {
-  const shifts = useQuery({ queryKey: ["shifts"], queryFn: () => api<Shift[]>("/api/shifts") });
+  const [site, setSite, sites] = useSiteParam();
+  const shifts = useQuery({ queryKey: ["shifts", site?.id], queryFn: () => api<Shift[]>(`/api/shifts?site_id=${site!.id}`), enabled: !!site });
   const [edit, setEdit] = useState<Shift | "new" | null>(null);
+  const today = todayLocal();
+  return (
+    <div className="space-y-4">
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="max-w-2xl text-ink-2">
+            Saatler fabrika yerel saatidir; bitiş başlangıçtan önceyse vardiya gece yarısını aşar. Saat veya mola değişikliği
+            seçtiğiniz tarihten itibaren geçerli olur; önceki günlerin raporları eski saatlerle hesaplanmaya devam eder.
+          </p>
+          <div className="flex items-center gap-2">
+            <SitePicker value={site} onChange={setSite} sites={sites} />
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEdit("new")} disabled={!site}>Vardiya ekle</Button>
+          </div>
+        </div>
+        {shifts.isLoading ? <Spinner /> : (
+          <Table>
+            <thead><tr><th>Ad</th><th>Saat</th><th>Günler</th><th>Planlı duruşlar</th><th>Geçerlilik</th><th /></tr></thead>
+            <tbody className="tabular">
+              {(shifts.data ?? []).map((s) => {
+                const upcoming = s.versions.filter((v) => v.valid_from && v.valid_from > today);
+                return (
+                  <tr key={s.id}>
+                    <td className="font-medium">{s.name}</td>
+                    <td>{hhmm(s.start_local)}–{hhmm(s.end_local)}</td>
+                    <td className="text-ink-2">{DAYS.filter((_, i) => s.days_mask & (1 << i)).join(", ")}</td>
+                    <td className="text-ink-2">{stopsText(s.planned_stops)}</td>
+                    <td className="text-ink-2">
+                      {s.valid_from && s.valid_from > today ? <Badge tone="warning">{dayText(s.valid_from)} tarihinden itibaren</Badge> : validText(s.valid_from)}
+                      {upcoming.length > 0 && !(s.valid_from && s.valid_from > today) && (
+                        <div><Badge tone="accent">{upcoming.map((v) => dayText(v.valid_from!)).join(", ")} itibaren değişiyor</Badge></div>
+                      )}
+                    </td>
+                    <td className="text-right"><Button size="sm" onClick={() => setEdit(s)}>Düzenle</Button></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
+        <ShiftDialog shift={edit} siteId={site?.id} onClose={() => setEdit(null)} />
+      </Card>
+      {site && <Patterns siteId={site.id} shifts={shifts.data ?? []} />}
+    </div>
+  );
+}
+
+/**
+ * Çalışma düzenleri × vardiyalar. Düzenler Vardiya planı ekranında hatlara atanır. Başlamış bir planda kullanılan
+ * düzenin vardiyaları değiştirilemez (geçmiş raporlar değişmesin); yeni düzen oluşturulur.
+ */
+function Patterns({ siteId, shifts }: { siteId: number; shifts: Shift[] }) {
+  const qc = useQueryClient();
+  const patterns = useQuery({ queryKey: ["work-patterns", siteId], queryFn: () => api<WorkPattern[]>(`/api/work-patterns?site_id=${siteId}`) });
+  const [edit, setEdit] = useState<WorkPattern | "new" | null>(null);
+  const toggle = useMutation({
+    mutationFn: ({ p, shiftId }: { p: WorkPattern; shiftId: number }) => {
+      const ids = p.shift_ids.includes(shiftId) ? p.shift_ids.filter((x) => x !== shiftId) : [...p.shift_ids, shiftId];
+      return api(`/api/work-patterns/${p.id}`, { method: "PATCH", json: { shift_ids: ids } });
+    },
+    onSuccess: () => void qc.invalidateQueries(),
+  });
   return (
     <Card>
-      <div className="flex items-center justify-between p-4">
-        <p className="text-ink-2">Saatler fabrika yerel saatidir. Bitiş başlangıçtan önceyse vardiya gece yarısını aşar.</p>
-        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEdit("new")}>Vardiya ekle</Button>
+      <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+        <div className="max-w-2xl">
+          <h3 className="font-medium">Çalışma düzenleri</h3>
+          <p className="mt-1 text-[13px] text-ink-2">
+            Bir düzen, hattın o gün hangi vardiyalarda üretim yapacağını belirler; düzenler <Link className="text-accent underline" to="/planning">Vardiya planı</Link> ekranında
+            hatlara tarih aralığıyla atanır. Plan girilmemiş günlerde hat bütün vardiyalarda çalışır. Vardiyası olmayan düzen "üretim yok" demektir.
+          </p>
+        </div>
+        <Button icon={<Plus className="size-4" />} onClick={() => setEdit("new")}>Düzen ekle</Button>
       </div>
-      {shifts.isLoading ? <Spinner /> : (
+      {toggle.error && <div className="px-4 pb-3"><ErrorBox error={toggle.error} /></div>}
+      {patterns.isLoading ? <Spinner /> : (patterns.data ?? []).length > 0 && (
         <Table>
-          <thead><tr><th>Ad</th><th>Saat</th><th>Günler</th><th>Planlı duruşlar</th><th>Durum</th><th /></tr></thead>
-          <tbody className="tabular">
-            {(shifts.data ?? []).map((s) => (
-              <tr key={s.id}>
-                <td className="font-medium">{s.name}</td>
-                <td>{s.start_local.slice(0, 5)}–{s.end_local.slice(0, 5)}</td>
-                <td className="text-ink-2">{DAYS.filter((_, i) => s.days_mask & (1 << i)).join(", ")}</td>
-                <td className="text-ink-2">{s.planned_stops.map((p) => `${p.name} ${p.start_local.slice(0, 5)} (${p.duration_minutes} dk)`).join(", ") || "—"}</td>
-                <td>{s.is_active ? <Badge tone="good">Aktif</Badge> : <Badge>Pasif</Badge>}</td>
-                <td className="text-right"><Button size="sm" onClick={() => setEdit(s)}>Düzenle</Button></td>
+          <thead>
+            <tr>
+              <th>Düzen</th>
+              {shifts.map((s) => <th key={s.id} className="text-center">{s.name}<div className="tabular text-[11px] font-normal text-muted">{hhmm(s.start_local)}–{hhmm(s.end_local)}</div></th>)}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {(patterns.data ?? []).map((p) => (
+              <tr key={p.id}>
+                <td className="font-medium">
+                  {p.name}
+                  {p.locked && <div className="text-[12px] font-normal text-muted">Başlamış planda kullanıldı; vardiyaları değiştirilemez</div>}
+                </td>
+                {shifts.map((s) => (
+                  <td key={s.id} className="text-center">
+                    <input type="checkbox" className="size-4 accent-[var(--accent)] disabled:opacity-40" checked={p.shift_ids.includes(s.id)}
+                      disabled={p.locked || toggle.isPending} aria-label={`${p.name} ${s.name}`}
+                      title={p.locked ? "Bu düzen başlamış planlarda kullanıldı; farklı vardiyalar için yeni bir düzen oluşturun" : undefined}
+                      onChange={() => toggle.mutate({ p, shiftId: s.id })} />
+                  </td>
+                ))}
+                <td className="text-right"><Button size="sm" onClick={() => setEdit(p)}>Düzenle</Button></td>
               </tr>
             ))}
           </tbody>
         </Table>
       )}
-      <ShiftDialog shift={edit} onClose={() => setEdit(null)} />
-      <MachineShiftPlan shifts={(shifts.data ?? []).filter((s) => s.is_active)} />
+      <PatternDialog pattern={edit} siteId={siteId} onClose={() => setEdit(null)} />
     </Card>
   );
 }
 
-/**
- * Makine × vardiya planı. Atanmamış makine bütün aktif vardiyalarda çalışır; tüm kutular işaretlenince
- * atama kaldırılır (sonradan eklenen vardiyalar da otomatik dahil olur).
- */
-function MachineShiftPlan({ shifts }: { shifts: Shift[] }) {
-  const qc = useQueryClient();
-  const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
-  const plan = useQuery({ queryKey: ["machine-shifts"], queryFn: () => api<MachineShifts[]>("/api/machine-shifts") });
+function PatternDialog({ pattern, siteId, onClose }: { pattern: WorkPattern | "new" | null; siteId: number; onClose: () => void }) {
+  const invalidate = useInvalidate();
+  const p = pattern && pattern !== "new" ? pattern : null;
+  const [name, setName] = useState("");
+  useEffect(() => setName(p?.name ?? ""), [pattern]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
-    mutationFn: ({ machineId, ids }: { machineId: number; ids: number[] | null }) => api(`/api/machine-shifts/${machineId}`, { method: "PUT", json: { shift_ids: ids } }),
-    onSuccess: () => void qc.invalidateQueries(),
+    mutationFn: () => p ? api(`/api/work-patterns/${p.id}`, { method: "PATCH", json: { name } }) : api("/api/work-patterns", { method: "POST", json: { site_id: siteId, name } }),
+    onSuccess: () => { invalidate(); onClose(); },
   });
-  const machines = (hierarchy.data ?? []).flatMap((a) => a.lines.flatMap((l) => l.machines.filter((m) => m.is_active).map((m) => ({ ...m, line: l.name }))));
-  const assigned = new Map((plan.data ?? []).map((p) => [p.machine_id, p.shift_ids]));
-  const active = shifts.map((s) => s.id);
-  // Pasif bir vardiyaya atanmış olsa bile aktif vardiyalardan hangilerinde çalıştığı gösterilir
-  const worksIn = (machineId: number) => new Set(assigned.get(machineId) ?? active);
-
-  const toggle = (machineId: number, shiftId: number) => {
-    const set = worksIn(machineId);
-    if (set.has(shiftId)) set.delete(shiftId);
-    else set.add(shiftId);
-    const onActive = active.filter((id) => set.has(id));
-    save.mutate({ machineId, ids: onActive.length === active.length ? null : onActive });
-  };
-
-  if (shifts.length === 0 || machines.length === 0) return null;
+  const del = useMutation({ mutationFn: () => api(`/api/work-patterns/${p!.id}`, { method: "DELETE" }), onSuccess: () => { invalidate(); onClose(); } });
   return (
-    <div className="border-t border-line">
-      <div className="p-4">
-        <h3 className="font-medium">Makine vardiya planı</h3>
-        <p className="mt-1 text-[13px] text-ink-2">
-          Makine yalnızca işaretli vardiyalarda üretim planlı sayılır; diğer vardiyalardaki duruşu kayıp değildir. Varsayılan: bütün vardiyalar.
-          Değişiklik geçmiş raporları da etkiler (raporlar güncel plana göre hesaplanır).
-        </p>
-        {save.error && <div className="mt-3"><ErrorBox error={save.error} /></div>}
+    <Dialog open={!!pattern} onClose={onClose} title={p ? `Düzen: ${p.name}` : "Yeni çalışma düzeni"}
+      footer={<>{p && <Button variant="danger" className="mr-auto" loading={del.isPending} disabled={p.in_use} onClick={() => del.mutate()}
+        title={p.in_use ? "Hat planlarında kullanılıyor" : undefined}>Sil</Button>}<Button variant="ghost" onClick={onClose}>Vazgeç</Button>
+        <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Kaydet</Button></>}>
+      <div className="space-y-3">
+        {(save.error || del.error) && <ErrorBox error={save.error || del.error} />}
+        <Field label="Ad" hint={p ? undefined : "Ör. 1 vardiya, 2 vardiya, 3 vardiya, Üretim yok. Vardiyalarını tablodan işaretleyin."}>
+          {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} />}
+        </Field>
+        {p?.in_use && <p className="text-[13px] text-ink-2">Bu düzen hat planlarında kullanıldığı için silinemez.</p>}
       </div>
-      {hierarchy.isLoading || plan.isLoading ? <Spinner /> : (
-        <Table>
-          <thead>
-            <tr>
-              <th>Makine</th>
-              <th>Hat</th>
-              {shifts.map((s) => <th key={s.id} className="text-center">{s.name}<div className="tabular text-[11px] font-normal text-muted">{s.start_local.slice(0, 5)}–{s.end_local.slice(0, 5)}</div></th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {machines.map((m) => {
-              const set = worksIn(m.id);
-              const count = active.filter((id) => set.has(id)).length;
-              return (
-                <tr key={m.id}>
-                  <td className="font-medium">{m.code}<div className="text-[12px] font-normal text-ink-2">{m.name}</div></td>
-                  <td className="text-ink-2">{m.line}</td>
-                  {shifts.map((s) => {
-                    const on = set.has(s.id);
-                    // Son vardiya kaldırılamaz: hiç çalışmayan makine pasifleştirilir
-                    const last = on && count === 1;
-                    return (
-                      <td key={s.id} className="text-center">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-[var(--accent)] disabled:opacity-40"
-                          checked={on}
-                          disabled={last || save.isPending}
-                          title={last ? "En az bir vardiya seçili olmalı; makine hiç çalışmıyorsa pasifleştirin" : undefined}
-                          aria-label={`${m.code} ${s.name}`}
-                          onChange={() => toggle(m.id, s.id)}
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      )}
-    </div>
+    </Dialog>
   );
 }
 
-function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose: () => void }) {
+function ShiftDialog({ shift, siteId, onClose }: { shift: Shift | "new" | null; siteId?: number; onClose: () => void }) {
   const invalidate = useInvalidate();
   const s = shift && shift !== "new" ? shift : null;
-  const blank = { name: "", start_local: "08:00", end_local: "16:00", days_mask: 63, is_active: true, planned_stops: [] as Shift["planned_stops"] };
+  const today = todayLocal();
+  const blank = { name: "", start_local: "08:00", end_local: "16:00", days_mask: 63, planned_stops: [] as PlannedStop[] };
   const [form, setForm] = useState(blank);
+  // Yeni vardiya: boş → başlangıçtan beri. Değişiklik: varsayılan bugünden itibaren; "bütün geçmiş" → null
+  const [validFrom, setValidFrom] = useState("");
+  const [rewriteHistory, setRewriteHistory] = useState(false);
   useEffect(() => {
-    setForm(s ? { name: s.name, start_local: s.start_local.slice(0, 5), end_local: s.end_local.slice(0, 5), days_mask: s.days_mask, is_active: s.is_active, planned_stops: s.planned_stops.map((p) => ({ ...p, start_local: p.start_local.slice(0, 5) })) } : blank);
+    setForm(s ? { name: s.name, start_local: hhmm(s.start_local), end_local: hhmm(s.end_local), days_mask: s.days_mask, planned_stops: s.planned_stops.map((p) => ({ ...p, start_local: hhmm(p.start_local) })) } : blank);
+    setValidFrom(s ? today : "");
+    setRewriteHistory(false);
   }, [shift]); // eslint-disable-line react-hooks/exhaustive-deps
+  const effective = s && rewriteHistory ? null : validFrom || null;
   const save = useMutation({
-    mutationFn: () => api(s ? `/api/shifts/${s.id}` : "/api/shifts", { method: s ? "PUT" : "POST", json: { ...form, planned_stops: form.planned_stops.map(({ name, start_local, duration_minutes }) => ({ name, start_local, duration_minutes })) } }),
+    mutationFn: () => {
+      const body = { ...form, planned_stops: form.planned_stops.map(({ name, start_local, duration_minutes }) => ({ name, start_local, duration_minutes })), valid_from: effective };
+      return api(s ? `/api/shifts/${s.id}` : "/api/shifts", { method: s ? "PUT" : "POST", json: s ? body : { ...body, site_id: siteId } });
+    },
     onSuccess: () => { invalidate(); onClose(); },
   });
   const del = useMutation({ mutationFn: () => api(`/api/shifts/${s!.id}`, { method: "DELETE" }), onSuccess: () => { invalidate(); onClose(); } });
+  const undo = useMutation({ mutationFn: (versionId: number) => api(`/api/shifts/${s!.id}/versions/${versionId}`, { method: "DELETE" }), onSuccess: () => { invalidate(); onClose(); } });
+  const pastWarning = s && (rewriteHistory || (validFrom && validFrom < today));
   return (
     <Dialog open={!!shift} onClose={onClose} title={s ? `Vardiya: ${s.name}` : "Yeni vardiya"}
-      footer={<>{s && <Button variant="danger" className="mr-auto" loading={del.isPending} onClick={() => del.mutate()}>Sil</Button>}<Button variant="ghost" onClick={onClose}>Vazgeç</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Kaydet</Button></>}>
+      footer={<>{s && <Button variant="danger" className="mr-auto" loading={del.isPending} onClick={() => del.mutate()}>Sil</Button>}<Button variant="ghost" onClick={onClose}>Vazgeç</Button>
+        <Button variant="primary" loading={save.isPending} disabled={!!s && !rewriteHistory && !validFrom} onClick={() => save.mutate()}>Kaydet</Button></>}>
       <div className="space-y-4">
-        {(save.error || del.error) && <ErrorBox error={save.error || del.error} />}
-        <Field label="Ad">{(id) => <Input id={id} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
+        {(save.error || del.error || undo.error) && <ErrorBox error={save.error || del.error || undo.error} />}
+        <Field label="Ad" hint={s ? "Ad değişikliği bütün geçmişe uygulanır" : undefined}>{(id) => <Input id={id} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Başlangıç">{(id) => <Input id={id} type="time" value={form.start_local} onChange={(e) => setForm({ ...form, start_local: e.target.value })} />}</Field>
           <Field label="Bitiş">{(id) => <Input id={id} type="time" value={form.end_local} onChange={(e) => setForm({ ...form, end_local: e.target.value })} />}</Field>
@@ -299,7 +346,33 @@ function ShiftDialog({ shift, onClose }: { shift: Shift | "new" | null; onClose:
             </div>
           ))}
         </div>
-        <Checkbox label="Aktif" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
+
+        <div className="space-y-2 rounded-lg border border-line p-3">
+          <Field label={s ? "Saatler şu tarihten itibaren geçerli" : "Geçerlilik başlangıcı"}
+            hint={s ? "Bu tarihten sonraki planlanmış değişiklikler bunun yerine geçer" : "Boş bırakılırsa başlangıçtan beri geçerli sayılır"}>
+            {(id) => <Input id={id} type="date" className="w-48" value={validFrom} disabled={rewriteHistory} onChange={(e) => setValidFrom(e.target.value)} />}
+          </Field>
+          {s && <Checkbox label="Bütün geçmişi değiştir (yanlış girilmiş vardiyayı düzeltmek için)" checked={rewriteHistory} onChange={(e) => setRewriteHistory(e.target.checked)} />}
+          {pastWarning && <p className="text-[13px] text-[var(--status-serious)]">Geçmiş günlerin raporları bu saatlerle yeniden hesaplanacak.</p>}
+        </div>
+
+        {s && s.versions.length > 1 && (
+          <div>
+            <div className="mb-1 text-[13px] font-medium text-ink-2">Sürümler</div>
+            <ul className="divide-y divide-line rounded-lg border border-line text-[13px]">
+              {s.versions.map((v) => (
+                <li key={v.id} className="flex items-center gap-2 px-3 py-2">
+                  <div className="flex-1">
+                    <div className="font-medium">{validText(v.valid_from)}</div>
+                    <div className="tabular text-ink-2">{versionText(v)} · {stopsText(v.planned_stops)}</div>
+                  </div>
+                  <Button size="sm" variant="ghost" icon={<Undo2 className="size-4" />} loading={undo.isPending && undo.variables === v.id}
+                    title="Bu sürümü sil; önceki sürüm o günden itibaren yeniden geçerli olur" onClick={() => undo.mutate(v.id)}>Geri al</Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </Dialog>
   );

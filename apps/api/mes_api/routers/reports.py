@@ -16,15 +16,17 @@ from fastapi.responses import StreamingResponse
 from mes_api.db import fetch_all, fetch_one
 from mes_api.deps import any_user, get_db
 from mes_api.oee import intervals as iv
-from mes_api.oee.calendar import PlantPlan, shift_instances
+from mes_api.oee.calendar import PlantPlan, shift_instances, to_local
 from mes_api.oee.engine import OeeResult, compute, periods
-from mes_api.oee.repository import MachineInfo, load_machine_data, load_machine_shifts, load_shifts, plant_timezone, resolve_machines
+from mes_api.oee.repository import (
+    MachineInfo, load_line_plans, load_line_sites, load_machine_data, load_shifts, plant_timezone, resolve_machines, scope_site,
+)
 from mes_api.oee.window import iso, resolve_window, utcnow
 from mes_api.plc import TagDefinition
 
 router = APIRouter(prefix="/api", tags=["reports"], dependencies=[Depends(any_user)])
 
-ScopeT = Literal["plant", "area", "line", "machine"]
+ScopeT = Literal["plant", "site", "area", "line", "machine"]
 GroupBy = Literal["none", "hour", "shift", "day", "week"]
 MAX_PERIODS = 1000
 
@@ -35,14 +37,24 @@ class Ctx:
     def __init__(self, conn, scope, scope_id, preset, start, end):
         self.conn = conn
         self.tz = plant_timezone(conn)
-        self.shifts = load_shifts(conn)
         self.now = utcnow()
-        self.start, self.end, self.window_label = resolve_window(preset, start, end, self.tz, self.shifts, self.now)
+        # Kapsamın fabrikası; birden çok fabrikayı kapsıyorsa None (vardiya ön ayarı/gruplaması kullanılamaz)
+        self.site_id = scope_site(conn, scope, scope_id)
+        shifts = load_shifts(conn)
+        site_shifts = [s for s in shifts if s.site_id == self.site_id] if self.site_id is not None else None
+        self.start, self.end, self.window_label = resolve_window(preset, start, end, self.tz, site_shifts, self.now)
         self.machines = resolve_machines(conn, scope, scope_id)
-        # Vardiya örnekleri, pencereyi aşan vardiyalar için biraz geniş alınır
-        self.instances = shift_instances(self.shifts, self.start, self.end, self.tz)
-        # Makine bazında plan: her makine yalnızca atandığı vardiyalarda planlı süreye sahiptir
-        self.plan = PlantPlan(self.instances, load_machine_shifts(conn))
+        # Bütün fabrikaların vardiya örnekleri (hat planı için); dönem/bant gösterimi yalnızca kapsamın fabrikasınınkini kullanır
+        instances = shift_instances(shifts, self.start, self.end, self.tz)
+        self.instances = [i for i in instances if i.site_id == self.site_id]
+        first, last = to_local(self.start, self.tz).date() - timedelta(days=1), to_local(self.end, self.tz).date()
+        # Hat bazında plan: her makine hattının o gün çalıştığı vardiyalarda planlı süreye sahiptir
+        self.plan = PlantPlan(instances, load_line_sites(conn), load_line_plans(conn, first, last))
+
+    def periods(self, group_by: str) -> list:
+        if group_by == "shift" and self.site_id is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Vardiya bazlı görünüm için bir fabrika seçin")
+        return periods(self.start, self.end, group_by, self.tz, self.instances)
 
     def window_dict(self) -> dict:
         return {"from": iso(self.start), "to": iso(self.end), "label": self.window_label, "timezone": str(self.tz.key)}
@@ -85,14 +97,14 @@ def oee(ctx: Ctx = Depends(_ctx), group_by: GroupBy = "none", breakdown: Literal
     ``group_by=hour&breakdown=machine`` ısı haritası, ``breakdown=machine`` karşılaştırma grafiği içindir.
     """
     # Henüz başlamamış dönemler gösterilmez (gelecek boş sütun/nokta üretmesin)
-    plist = [p for p in periods(ctx.start, ctx.end, group_by, ctx.tz, ctx.instances) if p.start < ctx.now] if group_by != "none" else []
+    plist = [p for p in ctx.periods(group_by) if p.start < ctx.now] if group_by != "none" else []
     if len(plist) > MAX_PERIODS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"çok fazla dönem ({len(plist)}); daha büyük bir group_by seçin")
 
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
 
     def calc(m: MachineInfo, start: datetime, end: datetime) -> OeeResult:
-        plan = ctx.plan.for_machine(m.id)
+        plan = ctx.plan.for_line(m.line_id)
         return compute(data[m.id], (start, end), plan.shift_windows, plan.planned_stops, ctx.now)
 
     def total(results: list[OeeResult]) -> OeeResult:
@@ -164,7 +176,7 @@ def downtime_pareto(ctx: Ctx = Depends(_ctx), planned_only: bool = Query(default
         {"start": ctx.start, "end": ctx.end})
 
     window = [(ctx.start, min(ctx.end, ctx.now))]
-    scope_by_machine = {m.id: iv.intersect(ctx.plan.for_machine(m.id).shift_windows, window) if planned_only else window for m in ctx.machines}
+    scope_by_machine = {m.id: iv.intersect(ctx.plan.for_line(m.line_id).shift_windows, window) if planned_only else window for m in ctx.machines}
     agg: dict = {}
     # Vardiya dışında kalan duruşlar sessizce kaybolmasın: kart altında not olarak gösterilir
     excluded_seconds, excluded_count = 0.0, 0
@@ -233,7 +245,7 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
                 "open": d["end_ts"] is None, "reason_id": d["reason_id"], "reason": d["reason"], "category": d["category"] or "unassigned",
                 "color": d["color"], "note": d["note"]}
                for d in downs if d["machine_id"] == m.id]
-        plan = ctx.plan.for_machine(m.id)
+        plan = ctx.plan.for_line(m.line_id)
         out.append({"machine_id": m.id, "code": m.code, "name": m.name, "segments": segs, "downtimes": dts,
                     # Makinenin planlı (vardiyası olan) zamanı ve yalnızca kendi vardiyalarının molaları
                     "plan": [{"from": iso(a), "to": iso(b)} for a, b in iv.intersect(plan.shift_windows, [(ctx.start, ctx.end)])],
@@ -248,7 +260,7 @@ def state_timeline(ctx: Ctx = Depends(_ctx)) -> dict:
 @router.get("/reports/production")
 def production(ctx: Ctx = Depends(_ctx), group_by: GroupBy = "hour", format: Literal["json", "csv"] = "json") -> object:  # noqa: A002
     """Dönem başına toplam/hurda/iyi adet (planlı süre filtresi olmadan, tüm üretim)."""
-    plist = [p for p in periods(ctx.start, ctx.end, group_by, ctx.tz, ctx.instances) if p.start < ctx.now]
+    plist = [p for p in ctx.periods(group_by) if p.start < ctx.now]
     if len(plist) > MAX_PERIODS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "çok fazla dönem; daha büyük bir group_by seçin")
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
@@ -275,7 +287,7 @@ def telemetry(machine_id: int, tags: str = Query(description="virgülle ayrılm�
               max_points: int = Query(default=2000, ge=10, le=5000), conn: pymssql.Connection = Depends(get_db)) -> dict:
     """Ham telemetri; uzun aralıklarda zaman kovalarına özetlenir (avg/min/max)."""
     tz = plant_timezone(conn)
-    start, end, label = resolve_window(preset, from_, to, tz, load_shifts(conn))
+    start, end, label = resolve_window(preset, from_, to, tz, load_shifts(conn, scope_site(conn, "machine", machine_id)))
     names = [t.strip() for t in tags.split(",") if t.strip()][:20]
     if not names:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "en az bir tag adı verin")
@@ -319,7 +331,7 @@ def stations(machine_id: int, from_: str | None = Query(default=None, alias="fro
 
     tz = plant_timezone(conn)
     now = utcnow()
-    start, end, label = resolve_window(preset, from_, to, tz, load_shifts(conn), now)
+    start, end, label = resolve_window(preset, from_, to, tz, load_shifts(conn, scope_site(conn, "machine", machine_id)), now)
     end = max(start, min(end, now))   # gelecek boş kova üretmesin
     window = {"from": iso(start), "to": iso(end), "label": label}
     span = max(1, int((end - start).total_seconds()))
@@ -364,22 +376,39 @@ def stations(machine_id: int, from_: str | None = Query(default=None, alias="fro
 
 @router.get("/oee/live")
 def live(conn: pymssql.Connection = Depends(get_db), scope: ScopeT = "plant", id: int | None = None) -> dict:  # noqa: A002
-    """Mevcut vardiya için makine başına OEE özeti. Aktif vardiya yoksa bugünün verisi döner."""
+    """Mevcut vardiya için makine başına OEE özeti. Aktif vardiya yoksa bugünün verisi döner.
+
+    Kapsam birden çok fabrikayı içeriyorsa her fabrika kendi vardiyasıyla hesaplanır (``sites``); üst düzey
+    ``window`` ilk fabrikanınkidir, ``summary`` hepsinin toplamıdır.
+    """
+    names = {r["id"]: r["name"] for r in fetch_all(conn, "SELECT id, name FROM dbo.sites ORDER BY sort_order, id")}
+    parts = [_live_part(conn, "site", sid) for sid in names] if scope == "plant" and len(names) > 1 else [_live_part(conn, scope, id)]
+    acc = OeeResult(machine_count=0)
+    for _, result, _ in parts:
+        acc = acc + result
+    machines = [m for _, _, ms in parts for m in ms]
+    sites = [{"site_id": ctx.site_id, "site_name": names.get(ctx.site_id), "window": ctx.window_dict(),
+              "summary": {**_metrics(result), "on_plan": any(m["on_plan"] for m in ms)}} for ctx, result, ms in parts]
+    return {"window": sites[0]["window"], "summary": {**_metrics(acc), "on_plan": any(m["on_plan"] for m in machines)},
+            "machines": machines, "sites": sites}
+
+
+def _live_part(conn: pymssql.Connection, scope: str, scope_id: int | None) -> tuple[Ctx, OeeResult, list[dict]]:
+    """Tek fabrikalı kapsamın mevcut vardiyası: (bağlam, toplam, makine satırları)."""
     try:
-        ctx = Ctx(conn, scope, id, "current_shift", None, None)
+        ctx = Ctx(conn, scope, scope_id, "current_shift", None, None)
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
-        ctx = Ctx(conn, scope, id, "today", None, None)
+        ctx = Ctx(conn, scope, scope_id, "today", None, None)
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
     machines = []
     acc = OeeResult(machine_count=0)
     for m in ctx.machines:
-        plan = ctx.plan.for_machine(m.id)
+        plan = ctx.plan.for_line(m.line_id)
         r = compute(data[m.id], (ctx.start, ctx.end), plan.shift_windows, plan.planned_stops, ctx.now)
         acc = acc + r
         # on_plan: makine bu vardiyada (pencerede) üretim planlı mı — değilse arayüz "planlı üretim yok" der
         on_plan = bool(iv.intersect(plan.shift_windows, [(ctx.start, ctx.end)]))
         machines.append({"machine_id": m.id, "code": m.code, **_metrics(r), "scrap_count": r.scrap_count, "on_plan": on_plan})
-    summary = {**_metrics(acc), "on_plan": any(m["on_plan"] for m in machines)}
-    return {"window": ctx.window_dict(), "summary": summary, "machines": machines}
+    return ctx, acc, machines

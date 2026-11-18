@@ -15,6 +15,7 @@ import { LoginPage } from "./pages/Login";
 import { MachineDetailPage } from "./pages/MachineDetail";
 import { OperatorPage } from "./pages/Operator";
 import { OrdersPage } from "./pages/Orders";
+import { PlanningPage } from "./pages/Planning";
 import { ReportsPage } from "./pages/Reports";
 import { UsersPage } from "./pages/Users";
 
@@ -46,6 +47,7 @@ const router = createBrowserRouter([
       { path: "machines/:id", element: <MachineDetailPage /> },
       { path: "reports", element: <ReportsPage /> },
       { path: "orders", element: <OrdersPage /> },
+      { path: "planning", element: <PlanningPage /> },
       { path: "operator", element: <RequireAuth need="operate"><OperatorPage /></RequireAuth> },
       { path: "configurator", element: <RequireAuth need="configure"><ConfiguratorPage /></RequireAuth> },
       { path: "definitions", element: <RequireAuth need="configure"><DefinitionsPage /></RequireAuth> },

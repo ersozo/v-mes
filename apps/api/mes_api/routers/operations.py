@@ -227,7 +227,7 @@ def _fmt_downtimes(conn: pymssql.Connection, rows: list[dict]) -> list[dict]:
         return []
     now = utcnow()
     plan = load_plant_plan(conn, min(r["start_ts"] for r in rows), max(r["end_ts"] or now for r in rows))
-    return [{**_fmt_downtime(r), "off_plan": not iv.intersect([(r["start_ts"], r["end_ts"] or now)], plan.for_machine(r["machine_id"]).shift_windows)}
+    return [{**_fmt_downtime(r), "off_plan": not iv.intersect([(r["start_ts"], r["end_ts"] or now)], plan.for_line(r["line_id"]).shift_windows)}
             for r in rows]
 
 

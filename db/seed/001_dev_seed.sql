@@ -10,17 +10,19 @@
 
 SET NOCOUNT ON;
 
--- Hiyerarşi
-INSERT INTO dbo.areas (slug, name, sort_order)
-SELECT 'talasli-imalat', N'Talaşlı İmalat', 1
+-- Hiyerarşi (V006'nın oluşturduğu varsayılan fabrika)
+DECLARE @site int = (SELECT MIN(id) FROM dbo.sites);
+
+INSERT INTO dbo.areas (site_id, slug, name, sort_order)
+SELECT @site, 'talasli-imalat', N'Talaşlı İmalat', 1
 WHERE NOT EXISTS (SELECT 1 FROM dbo.areas WHERE slug = 'talasli-imalat');
 
-INSERT INTO dbo.areas (slug, name, sort_order)
-SELECT 'pres', N'Pres Atölyesi', 2
+INSERT INTO dbo.areas (site_id, slug, name, sort_order)
+SELECT @site, 'pres', N'Pres Atölyesi', 2
 WHERE NOT EXISTS (SELECT 1 FROM dbo.areas WHERE slug = 'pres');
 
-INSERT INTO dbo.areas (slug, name, sort_order)
-SELECT 'montaj', N'Montaj', 3
+INSERT INTO dbo.areas (site_id, slug, name, sort_order)
+SELECT @site, 'montaj', N'Montaj', 3
 WHERE NOT EXISTS (SELECT 1 FROM dbo.areas WHERE slug = 'montaj');
 
 INSERT INTO dbo.lines (area_id, slug, name, sort_order)
@@ -156,22 +158,41 @@ SELECT v.code, v.name, v.category, v.sort_order FROM (VALUES
 ) v (code, name, category, sort_order)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.downtime_reasons r WHERE r.code = v.code);
 
--- Vardiyalar (3 vardiya, Pazartesi–Cumartesi = 63)
-INSERT INTO dbo.shift_definitions (name, start_local, end_local, days_mask)
-SELECT v.name, v.s, v.e, 63 FROM (VALUES
+-- Vardiyalar (3 vardiya, Pazartesi–Cumartesi = 63), başlangıçtan beri geçerli tek sürüm
+INSERT INTO dbo.shifts (site_id, name)
+SELECT @site, v.name FROM (VALUES (N'Vardiya 1'), (N'Vardiya 2'), (N'Vardiya 3')) v (name)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.shifts s WHERE s.site_id = @site AND s.name = v.name);
+
+INSERT INTO dbo.shift_versions (shift_id, valid_from, start_local, end_local, days_mask)
+SELECT s.id, NULL, v.s, v.e, 63 FROM (VALUES
     (N'Vardiya 1', CAST('08:00' AS time(0)), CAST('16:00' AS time(0))),
     (N'Vardiya 2', CAST('16:00' AS time(0)), CAST('00:00' AS time(0))),
     (N'Vardiya 3', CAST('00:00' AS time(0)), CAST('08:00' AS time(0)))
 ) v (name, s, e)
-WHERE NOT EXISTS (SELECT 1 FROM dbo.shift_definitions s WHERE s.name = v.name);
+JOIN dbo.shifts s ON s.site_id = @site AND s.name = v.name
+WHERE NOT EXISTS (SELECT 1 FROM dbo.shift_versions sv WHERE sv.shift_id = s.id);
 
-INSERT INTO dbo.planned_stop_definitions (shift_definition_id, name, start_local, duration_minutes)
-SELECT s.id, v.stop_name, v.start_local, v.duration
+INSERT INTO dbo.planned_stop_definitions (shift_version_id, name, start_local, duration_minutes)
+SELECT sv.id, v.stop_name, v.start_local, v.duration
 FROM (VALUES
     (N'Vardiya 1', N'Yemek', CAST('12:00' AS time(0)), 30),
     (N'Vardiya 2', N'Yemek', CAST('20:00' AS time(0)), 30),
     (N'Vardiya 3', N'Yemek', CAST('04:00' AS time(0)), 30)
 ) v (shift_name, stop_name, start_local, duration)
-JOIN dbo.shift_definitions s ON s.name = v.shift_name
-WHERE NOT EXISTS (SELECT 1 FROM dbo.planned_stop_definitions p WHERE p.shift_definition_id = s.id AND p.name = v.stop_name);
+JOIN dbo.shifts s ON s.site_id = @site AND s.name = v.shift_name
+JOIN dbo.shift_versions sv ON sv.shift_id = s.id AND sv.valid_from IS NULL
+WHERE NOT EXISTS (SELECT 1 FROM dbo.planned_stop_definitions p WHERE p.shift_version_id = sv.id AND p.name = v.stop_name);
+
+-- Çalışma düzenleri (plan girilmemiş hatlar bütün vardiyalarda çalışır; düzenler planlama ekranında seçilir)
+INSERT INTO dbo.work_patterns (site_id, name, sort_order)
+SELECT @site, v.name, v.so FROM (VALUES (N'1 vardiya', 1), (N'2 vardiya', 2), (N'3 vardiya', 3), (N'Üretim yok', 4)) v (name, so)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.work_patterns p WHERE p.site_id = @site AND p.name = v.name);
+
+INSERT INTO dbo.work_pattern_shifts (pattern_id, shift_id)
+SELECT p.id, s.id
+FROM (VALUES (N'1 vardiya', N'Vardiya 1'), (N'2 vardiya', N'Vardiya 1'), (N'2 vardiya', N'Vardiya 2'),
+             (N'3 vardiya', N'Vardiya 1'), (N'3 vardiya', N'Vardiya 2'), (N'3 vardiya', N'Vardiya 3')) v (pattern, shift)
+JOIN dbo.work_patterns p ON p.site_id = @site AND p.name = v.pattern
+JOIN dbo.shifts s ON s.site_id = @site AND s.name = v.shift
+WHERE NOT EXISTS (SELECT 1 FROM dbo.work_pattern_shifts x WHERE x.pattern_id = p.id AND x.shift_id = s.id);
 GO

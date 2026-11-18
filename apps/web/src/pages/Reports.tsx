@@ -325,7 +325,7 @@ function ParetoDrilldown({
   window?: { from: string; to: string };
   scope: string;
   id: number | null;
-  hierarchy: { id: number; lines: { id: number; machines: { id: number }[] }[] }[];
+  hierarchy: { id: number; site_id: number; lines: { id: number; machines: { id: number }[] }[] }[];
 }) {
   const params = new URLSearchParams({ limit: "500" });
   if (window) {
@@ -339,7 +339,9 @@ function ParetoDrilldown({
     enabled: !!reason && !!window,
     queryFn: () => api<Downtime[]>(`/api/downtimes?${params}`),
   });
-  const areaMachines = scope === "area" ? new Set(hierarchy.find((a) => a.id === id)?.lines.flatMap((l) => l.machines.map((m) => m.id))) : null;
+  // Alan ve fabrika kapsamında duruş listesi makine kümesine göre süzülür (uç noktada alan/fabrika filtresi yok)
+  const areas = scope === "area" ? hierarchy.filter((a) => a.id === id) : scope === "site" ? hierarchy.filter((a) => a.site_id === id) : null;
+  const areaMachines = areas ? new Set(areas.flatMap((a) => a.lines.flatMap((l) => l.machines.map((m) => m.id)))) : null;
   const rows = (list.data ?? []).filter((d) => d.reason_id === (reason?.reason_id ?? null) && (!areaMachines || areaMachines.has(d.machine_id)));
 
   return (

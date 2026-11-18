@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Gauge, Timer } from "lucide-react";
 import { Link } from "react-router";
 import { Meter, StatTile } from "../components/figures";
+import { useSites } from "../components/SitePicker";
 import { STATE_META, StateBadge } from "../components/state";
 import { Card, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
 import { api } from "../lib/api";
@@ -19,6 +20,7 @@ export function LiveDashboard() {
     refetchInterval: 30_000,
   });
   const machinesLive = useLive((s) => s.machines);
+  const sites = useSites().data ?? [];
 
   if (hierarchy.isLoading) return <Spinner />;
   if (hierarchy.error) return <ErrorBox error={hierarchy.error} onRetry={() => hierarchy.refetch()} />;
@@ -33,10 +35,43 @@ export function LiveDashboard() {
   const oeeById = new Map(live.data?.machines.map((m) => [m.machine_id, m]));
   const orderByMachine = new Map(orders.data?.map((o) => [o.machine_id, o]));
   const w = live.data?.window;
+  const windowText = (x: NonNullable<typeof w>) => `${x.label} · ${time(x.from)}–${time(x.to)}`;
+  // Birden çok fabrikada her fabrika kendi vardiyasıyla hesaplanır
+  const siteWindows = new Map((live.data?.sites ?? []).map((x) => [x.site_id, x.window]));
+  const multiSite = sites.length > 1;
+
+  const machineGrid = (machines: Machine[]) => (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+      {machines.map((m) => (
+        <MachineCard key={m.id} machine={m} live={machinesLive[m.id]} oee={oeeById.get(m.id)} order={orderByMachine.get(m.id)} />
+      ))}
+    </div>
+  );
+  const areaSection = (area: HierarchyArea) => {
+    const solo = area.lines.filter((l) => l.is_standalone).flatMap((l) => l.machines.filter((m) => m.is_active));
+    return (
+      <section key={area.id} className="mb-8">
+        <h2 className="mb-3 text-[13px] font-semibold tracking-wide text-muted uppercase">{area.name}</h2>
+        {area.lines.filter((l) => !l.is_standalone).map((line) => {
+          const machines = line.machines.filter((m) => m.is_active);
+          if (!machines.length) return null;
+          return (
+            <div key={line.id} className="mb-5">
+              <h3 className="mb-2 font-medium text-ink-2">{line.name}</h3>
+              {machineGrid(machines)}
+            </div>
+          );
+        })}
+        {/* Tekil makineler hat başlığı olmadan */}
+        {solo.length > 0 && <div className="mb-5">{machineGrid(solo)}</div>}
+      </section>
+    );
+  };
 
   return (
     <div className="mx-auto max-w-[1600px]">
-      <PageHeader title="Canlı panel" subtitle={w ? `${w.label} · ${time(w.from)}–${time(w.to)}` : "Vardiya bilgisi yükleniyor"} />
+      <PageHeader title="Canlı panel"
+        subtitle={!w ? "Vardiya bilgisi yükleniyor" : multiSite ? (live.data?.sites ?? []).map((x) => `${x.site_name}: ${windowText(x.window)}`).join("  ·  ") : windowText(w)} />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile className="col-span-2" hero label="Vardiya OEE" value={pct(live.data?.summary.oee)} meter={live.data?.summary.oee ?? null}
@@ -71,25 +106,22 @@ export function LiveDashboard() {
           </Empty>
         </Card>
       ) : (
-        (hierarchy.data ?? []).map((area) => (
-          <section key={area.id} className="mb-8">
-            <h2 className="mb-3 text-[13px] font-semibold tracking-wide text-muted uppercase">{area.name}</h2>
-            {area.lines.map((line) => {
-              const machines = line.machines.filter((m) => m.is_active);
-              if (!machines.length) return null;
+        multiSite
+          ? sites.map((site) => {
+              const areas = (hierarchy.data ?? []).filter((a) => a.site_id === site.id);
+              const sw = siteWindows.get(site.id);
+              if (!areas.length) return null;
               return (
-                <div key={line.id} className="mb-5">
-                  <h3 className="mb-2 font-medium text-ink-2">{line.name}</h3>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                    {machines.map((m) => (
-                      <MachineCard key={m.id} machine={m} live={machinesLive[m.id]} oee={oeeById.get(m.id)} order={orderByMachine.get(m.id)} />
-                    ))}
-                  </div>
+                <div key={site.id} className="mb-10">
+                  <h2 className="mb-4 flex flex-wrap items-baseline gap-x-3 border-b border-line pb-2 text-lg font-semibold">
+                    {site.name}
+                    {sw && <span className="text-[13px] font-normal text-ink-2">{windowText(sw)}</span>}
+                  </h2>
+                  {areas.map(areaSection)}
                 </div>
               );
-            })}
-          </section>
-        ))
+            })
+          : (hierarchy.data ?? []).map(areaSection)
       )}
     </div>
   );

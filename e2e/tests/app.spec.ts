@@ -188,6 +188,44 @@ test.describe("rapor filtreleri", () => {
   });
 });
 
+test.describe("vardiya planı", () => {
+  test("hücreler sürüklenerek seçilir ve düzen atanır", async ({ page, request }) => {
+    const headers = { Authorization: `Bearer ${await apiToken(request)}` };
+    const range = { start_date: "2030-01-01", end_date: "2030-01-03" };
+    const patterns = await (await request.get("/api/work-patterns", { headers })).json();
+    const twoShifts = patterns.find((p: { name: string }) => p.name === "2 vardiya");
+    // Rapor verisini etkilememek için uzak bir ay; ilk satırın o günleri önce boşaltılır
+    await login(page);
+    await page.goto("/planning?month=2030-01");
+    await expect(page.getByRole("heading", { name: "Vardiya planı" })).toBeVisible();
+    const lineName = (await page.locator("tbody tr td.sticky .font-medium").first().textContent())!;
+    const hierarchy = await (await request.get("/api/hierarchy", { headers })).json();
+    const lineId = hierarchy.flatMap((a: { lines: { id: number; name: string }[] }) => a.lines).find((l: { name: string }) => l.name === lineName).id;
+    await request.post("/api/line-plans/apply", { headers, data: { line_ids: [lineId], pattern_id: null, ...range } });
+    await page.reload();
+
+    const first = (await page.locator('[data-cell="0:0"]').boundingBox())!;
+    const third = (await page.locator('[data-cell="0:2"]').boundingBox())!;
+    await page.mouse.move(first.x + 5, first.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(third.x + 5, third.y + 5, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByLabel("Başlangıç")).toHaveValue(range.start_date);
+    await expect(page.getByLabel("Bitiş")).toHaveValue(range.end_date);
+    await page.getByLabel("Çalışma düzeni").selectOption({ label: "2 vardiya (Vardiya 1 + Vardiya 2)" });
+    await page.getByRole("button", { name: "Uygula" }).click();
+    await expect(page.getByLabel("Çalışma düzeni")).toHaveCount(0);
+    await expect(page.locator('[data-cell="0:1"]')).toHaveAttribute("title", /2 vardiya/);
+    await expect(page.locator('[data-cell="0:3"]')).not.toHaveAttribute("title", /2 vardiya/);
+
+    // Seçilen üç gün o düzende (bitişik aynı düzenli kayıtla birleşmiş olabilir)
+    const plans = await (await request.get(`/api/line-plans?line_id=${lineId}&from=2030-01-01&to=2030-01-03`, { headers })).json();
+    expect(plans).toHaveLength(1);
+    expect(plans[0].pattern_id).toBe(twoShifts.id);
+    await request.post("/api/line-plans/apply", { headers, data: { line_ids: [lineId], pattern_id: null, ...range } });
+  });
+});
+
 test.describe("yan panel", () => {
   test("masaüstünde daraltılır, tercih saklanır, menü bağlantıları erişilebilir kalır", async ({ page }) => {
     await login(page);

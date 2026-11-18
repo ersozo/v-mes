@@ -31,12 +31,15 @@ def _local_midnight_utc(d, tz: ZoneInfo) -> datetime:
 
 
 def resolve_window(
-    preset: str | None, start: str | None, end: str | None, tz: ZoneInfo, shifts: list[ShiftDef], now: datetime | None = None,
+    preset: str | None, start: str | None, end: str | None, tz: ZoneInfo, shifts: list[ShiftDef] | None, now: datetime | None = None,
 ) -> tuple[datetime, datetime, str]:
+    """shifts: kapsamın fabrikasının vardiyaları; None → kapsam birden çok fabrikayı içeriyor (vardiya ön ayarı kullanılamaz)."""
     now = now or utcnow()
     if preset:
         today = to_local(now, tz).date()
         if preset == "current_shift":
+            if shifts is None:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Vardiya bazlı görünüm için bir fabrika seçin")
             current = [i for i in shift_instances(shifts, now - timedelta(days=1), now + timedelta(seconds=1), tz) if i.start <= now < i.end]
             if not current:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Şu anda aktif bir vardiya yok")

@@ -2,18 +2,19 @@
 
 import pytest
 
-from conftest import unique
+from conftest import default_site_id, unique
 
 
 @pytest.mark.parametrize("role", ["admin", "engineer", "operator", "viewer"])
 def test_everyone_can_read(client, users, role):
-    for path in ("/api/hierarchy", "/api/machines", "/api/products", "/api/shifts", "/api/downtime-reasons", "/api/settings"):
+    for path in ("/api/hierarchy", "/api/sites", "/api/machines", "/api/products", "/api/shifts", "/api/work-patterns", "/api/line-plans",
+                 "/api/downtime-reasons", "/api/settings"):
         assert client.get(path, headers=users[role]).status_code == 200, path
 
 
 @pytest.mark.parametrize("role,expected", [("admin", 201), ("engineer", 201), ("operator", 403), ("viewer", 403)])
 def test_configuration_requires_engineer(client, users, role, expected):
-    r = client.post("/api/areas", headers=users[role], json={"slug": unique("a"), "name": "Test"})
+    r = client.post("/api/areas", headers=users[role], json={"site_id": default_site_id(client, users["admin"]), "slug": unique("a"), "name": "Test"})
     assert r.status_code == expected
 
 

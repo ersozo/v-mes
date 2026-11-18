@@ -330,6 +330,31 @@ mes up -d --build
 mes run --rm db-migrate
 ```
 
+### 8.1 Aşama 8'e geçiş: boş veritabanıyla yeniden kurulum (bir kez)
+
+Aşama 8 (fabrika seviyesi ve vardiya planlaması, migration `V006`) eski vardiya tanımlarını ve makine vardiya atamalarını korumaz. Sahadaki ilk veri deneme amaçlı olduğundan geçiş **boş veritabanıyla** yapılır. Kullanıcılar, edge'ler, makineler, ürünler ve duruş nedenleri de yeniden girilir.
+
+```bash
+cd /opt/v-mes
+git pull
+sudo ./scripts/backup.sh                      # eski deneme verisinin son yedeği (backups/)
+mes stop api ingestion                        # veritabanı bağlantılarını kapat
+mes exec -T mssql sh -c '/opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
+  -Q "ALTER DATABASE MES_DB SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE MES_DB"'
+mes run --rm db-migrate                       # veritabanını ve bütün migration'ları baştan kurar
+mes up -d --build                             # ilk admin .env'deki ADMIN_USERNAME / ADMIN_PASSWORD ile oluşur
+```
+
+Ardından arayüzde, sırasıyla:
+
+1. **PLC konfigüratörü:** "Fabrika 1"i seçip adını (ör. *Buzdolabı 2*) ve kısa adını (`buzdolabi-2`) verin. Buzdolabı 1 de bu sunucudaysa **Fabrika ekle** ile ekleyin.
+2. Alanları fabrikanın altına **fabrika önekli kısa adlarla** ekleyin (`b2-montaj`, `b2-mekanik-imalat`, …). Kısa ad UNS topic'inde kullanılır ve sunucu içinde benzersiz olmalıdır.
+3. **Edge cihazları:** HUBBOX'ları yeniden ekleyin ve kontrol edin.
+4. Makineleri tanımlayın (montaj hattı → hat, tek başına makine → *tekil makine*; bkz. YENI-MAKINE-EKLEME.md §6), tag'leri içe aktarın, **Tümünü dağıt**. Topic'ler yeni kısa adlarla değiştiği için HUBBOX akışları yeniden dağıtılmalıdır; dağıtıma kadar gelen eski topic'li mesajlar reddedilir.
+5. **Tanımlar → Vardiyalar:** fabrikanın vardiyalarını ve molalarını girin (geçerlilik başlangıcını boş bırakın), ardından çalışma düzenlerini (*1 vardiya*, *2 vardiya*, *3 vardiya*, *Üretim yok*) oluşturun.
+6. **Vardiya planı:** hatlara süresiz düzen atayın (ör. Mekanik → *Vardiya 1 + Vardiya 3*).
+7. **Tanımlar:** ürünler ve çevrim süreleri, duruş nedenleri ve renkleri; **Kullanıcılar**.
+
 ## 9. Kabul testi
 
 Kurulumu teslim almadan önce:

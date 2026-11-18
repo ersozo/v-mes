@@ -80,8 +80,20 @@ def default_edge_id(client, admin) -> int:
     return next(e["id"] for e in client.get("/api/edges", headers=admin).json() if e["code"] == "edge-01")
 
 
-def make_line_and_machine(client, admin, **machine) -> dict:
-    area = client.post("/api/areas", headers=admin, json={"slug": unique("area"), "name": "Rapor Alanı"}).json()
+def default_site_id(client, headers) -> int:
+    """V006'nın oluşturduğu fabrika. Testler başka fabrikalar da açtığı için alan/vardiya oluştururken site_id açıkça verilir."""
+    return next(s["id"] for s in client.get("/api/sites", headers=headers).json() if s["slug"] == "fabrika-1")
+
+
+def make_site(client, admin) -> dict:
+    r = client.post("/api/sites", headers=admin, json={"slug": unique("site"), "name": "Test Fabrikası"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def make_line_and_machine(client, admin, site_id: int | None = None, **machine) -> dict:
+    area = client.post("/api/areas", headers=admin, json={"site_id": site_id or default_site_id(client, admin),
+                                                           "slug": unique("area"), "name": "Rapor Alanı"}).json()
     line = client.post("/api/lines", headers=admin, json={"area_id": area["id"], "slug": "hat-1", "name": "Rapor Hattı"}).json()
     body = {"line_id": line["id"], "code": unique("m"), "name": "Rapor Makinesi", "state_source": "counter", **machine}
     if body.get("plc") and "edge_id" not in body["plc"]:

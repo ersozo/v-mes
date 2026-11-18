@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { isoToLocalInput, localInputToIso } from "../lib/format";
 import type { HierarchyArea } from "../lib/types";
 import { useSetUrlParams, useUrlState } from "../lib/url-state";
+import { useSites } from "./SitePicker";
 import { Checkbox, Input, Segmented, Select } from "./ui";
 
 export const PRESETS = [
@@ -20,7 +21,7 @@ export const PRESETS = [
 export type GroupBy = "hour" | "shift" | "day" | "week";
 
 export interface ReportFilters {
-  scope: "plant" | "area" | "line" | "machine";
+  scope: "plant" | "site" | "area" | "line" | "machine";
   id: number | null;
   preset: string;
   from: string | null;
@@ -31,6 +32,10 @@ export interface ReportFilters {
   query: string;
   scopeLabel: string;
   hierarchy: HierarchyArea[];
+  /** Kurulumda birden çok fabrika var: kapsam seçicide fabrika seviyesi görünür */
+  multiSite: boolean;
+  /** "Bu vardiya" ve vardiya gruplaması kullanılabilir mi (kapsam tek fabrikada olmalı) */
+  shiftViews: boolean;
 }
 
 export function defaultGroupBy(preset: string): GroupBy {
@@ -45,7 +50,7 @@ export function useReportFilters(): ReportFilters & {
   setCompare: (v: boolean) => void;
 } {
   const [scopeKey, setScope] = useUrlState("scope", "plant");
-  const [preset] = useUrlState("preset", "today");
+  const [presetRaw] = useUrlState("preset", "today");
   const [from] = useUrlState("from", "");
   const [to] = useUrlState("to", "");
   const [groupByRaw, setGroupByRaw] = useUrlState<string>("group", "");
@@ -53,18 +58,25 @@ export function useReportFilters(): ReportFilters & {
   const setParams = useSetUrlParams();
   const [compare, setCompareRaw] = useUrlState("compare", "0");
   const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
+  const sites = useSites().data ?? [];
+  const multiSite = sites.length > 1;
 
   const [scope, idRaw] = scopeKey.split(":") as [ReportFilters["scope"], string | undefined];
   const id = idRaw ? Number(idRaw) : null;
-  const groupBy = (groupByRaw || defaultGroupBy(preset)) as GroupBy;
+  // İki fabrikayı kapsayan görünümde vardiyalar farklı olabilir: vardiya ön ayarı ve gruplaması kullanılmaz
+  const shiftViews = !(multiSite && scope === "plant");
+  const preset = !shiftViews && presetRaw === "current_shift" ? "today" : presetRaw;
+  const groupByWanted = (groupByRaw || defaultGroupBy(preset)) as GroupBy;
+  const groupBy = !shiftViews && groupByWanted === "shift" ? "hour" : groupByWanted;
 
   const scopeLabel = useMemo(() => {
     const h = hierarchy.data ?? [];
+    if (scope === "site") return sites.find((s) => s.id === id)?.name ?? "Fabrika";
     if (scope === "area") return h.find((a) => a.id === id)?.name ?? "Alan";
     if (scope === "line") return h.flatMap((a) => a.lines).find((l) => l.id === id)?.name ?? "Hat";
     if (scope === "machine") return h.flatMap((a) => a.lines.flatMap((l) => l.machines)).find((m) => m.id === id)?.name ?? "Makine";
-    return "Tüm fabrika";
-  }, [hierarchy.data, scope, id]);
+    return multiSite ? "Tüm fabrikalar" : "Tüm fabrika";
+  }, [hierarchy.data, sites, multiSite, scope, id]);
 
   const params = new URLSearchParams({ scope });
   if (id !== null) params.set("id", String(id));
@@ -84,6 +96,8 @@ export function useReportFilters(): ReportFilters & {
     query: params.toString(),
     scopeLabel,
     hierarchy: hierarchy.data ?? [],
+    multiSite,
+    shiftViews,
     setScope,
     setPreset: (v) => {
       const changes: Record<string, string | null> = { preset: v === "today" ? null : v, group: null };
@@ -110,35 +124,45 @@ function openPicker(e: React.MouseEvent<HTMLInputElement>) {
   }
 }
 
+/** Alan → hat → makine seçenekleri. Tekil makinede hat seviyesi atlanır (makine doğrudan alanın altında). */
+function areaOptions(areas: HierarchyArea[], indent: string) {
+  return areas.flatMap((a) => [
+    <option key={`a${a.id}`} value={`area:${a.id}`}>{indent}{a.name} (alan)</option>,
+    ...a.lines.filter((l) => !l.is_standalone).map((l) => (
+      <option key={`l${l.id}`} value={`line:${l.id}`}>{indent}{"  "}{l.name}</option>
+    )),
+    ...a.lines.flatMap((l) =>
+      l.machines.map((m) => (
+        <option key={`m${m.id}`} value={`machine:${m.id}`}>{indent}{"    "}{m.name} ({m.code})</option>
+      )),
+    ),
+  ]);
+}
+
 export function FilterBar({ f }: { f: ReturnType<typeof useReportFilters> }) {
   const scopeValue = f.id === null ? f.scope : `${f.scope}:${f.id}`;
+  const sites = useSites().data ?? [];
   return (
     <div className="sticky top-0 z-10 -mx-4 mb-5 border-b border-line bg-page/95 px-4 py-3 backdrop-blur md:-mx-6 md:px-6 lg:-mx-8 lg:px-8">
       <div className="flex flex-wrap items-center gap-3">
         <Select aria-label="Kapsam" value={scopeValue} onChange={(e) => f.setScope(e.target.value)} className="w-auto min-w-48">
-          <option value="plant">Tüm fabrika</option>
-          {f.hierarchy.map((a) => (
-            <optgroup key={a.id} label={a.name}>
-              <option value={`area:${a.id}`}>{a.name} (alan)</option>
-              {a.lines.map((l) => (
-                <option key={l.id} value={`line:${l.id}`}>
-                  {"  "}
-                  {l.name}
-                </option>
+          <option value="plant">{f.multiSite ? "Tüm fabrikalar" : "Tüm fabrika"}</option>
+          {f.multiSite
+            ? sites.map((site) => (
+                <optgroup key={site.id} label={site.name}>
+                  <option value={`site:${site.id}`}>{site.name} (fabrika)</option>
+                  {areaOptions(f.hierarchy.filter((a) => a.site_id === site.id), "  ")}
+                </optgroup>
+              ))
+            : f.hierarchy.map((a) => (
+                <optgroup key={a.id} label={a.name}>
+                  {areaOptions([a], "")}
+                </optgroup>
               ))}
-              {a.lines.flatMap((l) =>
-                l.machines.map((m) => (
-                  <option key={m.id} value={`machine:${m.id}`}>
-                    {"    "}
-                    {m.name} ({m.code})
-                  </option>
-                )),
-              )}
-            </optgroup>
-          ))}
         </Select>
 
-        <Segmented label="Zaman aralığı" value={f.preset} options={PRESETS.map((p) => ({ value: p.value, label: p.label }))} onChange={f.setPreset} />
+        <Segmented label="Zaman aralığı" value={f.preset} onChange={f.setPreset}
+          options={PRESETS.filter((p) => f.shiftViews || p.value !== "current_shift").map((p) => ({ value: p.value, label: p.label }))} />
 
         {f.preset === "custom" && (
           <div className="flex items-center gap-2">
@@ -167,10 +191,10 @@ export function FilterBar({ f }: { f: ReturnType<typeof useReportFilters> }) {
           label="Dönem"
           value={f.groupBy}
           options={[
-            { value: "hour", label: "Saat" },
-            { value: "shift", label: "Vardiya" },
-            { value: "day", label: "Gün" },
-            { value: "week", label: "Hafta" },
+            { value: "hour" as const, label: "Saat" },
+            ...(f.shiftViews ? [{ value: "shift" as const, label: "Vardiya" }] : []),
+            { value: "day" as const, label: "Gün" },
+            { value: "week" as const, label: "Hafta" },
           ]}
           onChange={(v) => f.setGroupBy(v as GroupBy)}
         />

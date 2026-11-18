@@ -36,7 +36,7 @@ Uçtan uca bir Endüstriyel IoT veri toplama, canlı izleme ve OEE raporlama sis
 ### 1.2. Kapsam dışı (v1)
 Modbus/OPC UA, SSO/LDAP, çoklu fabrika (multi-tenant), ERP entegrasyonu, bakım (CMMS) modülü.
 
-> **Karar (2026-11-16): fabrika seviyesi eklenecek.** İki fabrikanın çalışma düzeni (vardiyalar, planlı duruşlar) farklı; ikinci fabrikanın makineleri tanımlanmadan önce hiyerarşiye **Fabrika → Alan → Hat → Makine** seviyesi eklenmelidir (bkz. §14, aşama 8). O zamana kadar Fabrika 1 tek fabrika olarak çalışır; alan adları fabrika önekiyle verilir (ör. "Fabrika 1 – Mekanik İmalat", slug `f1-mekanik-imalat`).
+> **Karar (2026-11-16, 2026-11-18'de netleşti): fabrika seviyesi eklenecek.** Sistem bir beyaz eşya firmasının 7 fabrikasında kullanılacak. Her fabrikanın **kendi sunucusu** olur; tek istisna Buzdolabı 1 ve Buzdolabı 2'dir: ikisi aynı sunucuda çalışır ve kullanıcı yetkileri ortaktır. Bu yüzden bir kurulumda bir ya da iki fabrika bulunur: hiyerarşiye **Fabrika → Alan → Hat → Makine** seviyesi eklenir (bkz. §14, aşama 8), tek fabrikalı kurulumlarda bu seviye ekranda görünmez. Fabrika bazında yetkilendirme gerekmez (ayrı fabrikalar zaten ayrı sunucudadır); saat dilimi sunucu genelinde tek kalır (tüm fabrikalar Türkiye'de). Mekanik, Buzdolabı 2'ye aittir.
 
 ---
 
@@ -123,16 +123,19 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 ### 5.1. Ana Veri (Master Data)
 | Tablo | Önemli alanlar |
 |---|---|
-| `areas` | `id`, `slug`, `name` |
-| `lines` | `id`, `area_id`, `slug`, `name` |
+| `sites` | `id`, `slug`, `name` — fabrika; bir kurulumda bir ya da iki fabrika (Buzdolabı 1 + 2) |
+| `areas` | `id`, `site_id`, `slug` (kurulum içinde benzersiz; UNS topic'inde fabrika yoktur), `name` — fabrikası sonradan değişmez |
+| `lines` | `id`, `area_id`, `slug`, `name`, `is_standalone` (tekil makine: en fazla bir makineli hat; ekranda hat seviyesi gizlenir) |
 | `edges` | `id`, `code` (heartbeat topic'indeki edge_id), `name`, `nodered_url`, `is_active` |
 | `machines` | `id`, `line_id`, `code`, `name`, `is_active`, `state_source` (`tag` \| `counter`), `counter_idle_seconds`, `scrap_source` (`plc` \| `manual`) |
 | `machine_plc_configs` | `machine_id`, `edge_id` (PLC'yi okuyan edge), `protocol` (`s7`), `host`, `port`, `rack`, `slot`, `poll_ms`, `tags_json`, `updated_at` |
 | `products` | `id`, `code`, `name` |
 | `product_machine_rates` | `product_id`, `machine_id`, `ideal_cycle_seconds` |
-| `shift_definitions` | `id`, `name`, `start_local`, `end_local`, `days_mask` (gece yarısını aşan vardiya desteklenir) |
-| `machine_shifts` | `machine_id`, `shift_definition_id` — makinenin çalıştığı vardiyalar; satırı olmayan makine bütün aktif vardiyalarda çalışır |
-| `planned_stop_definitions` | Mola/yemek gibi tekrarlı planlı duruşlar (vardiyaya bağlı) |
+| `shifts` | `id`, `site_id`, `name` — vardiyanın kalıcı kimliği |
+| `shift_versions` | `shift_id`, `valid_from` (NULL → başlangıçtan beri), `start_local`, `end_local`, `days_mask` — "şu tarihten itibaren geçerli" saatler; gece yarısını aşan vardiya desteklenir |
+| `planned_stop_definitions` | Mola/yemek gibi tekrarlı planlı duruşlar (vardiya sürümüne bağlı) |
+| `work_patterns`, `work_pattern_shifts` | Çalışma düzeni: fabrikanın vardiyalarından seçilmiş adlı küme ("1 vardiya", "3 vardiya"; boş → üretim yok) |
+| `line_plans` | `line_id`, `pattern_id`, `start_date`, `end_date` (NULL → süresiz), `created_by` — hat planı; aralıklar çakışmaz |
 | `downtime_reasons` | `id`, `code`, `name`, `category` (`unplanned` \| `planned` \| `changeover` …), `parent_id`, `color` (isteğe bağlı palet anahtarı; NULL → kategori rengi) |
 | `users` | `id`, `username`, `password_hash` (argon2), `role`, `is_active` |
 
@@ -256,7 +259,9 @@ OEE               = A × P × Q
 
 - **Kullanılabilirlik kaybı yalnızca kayıtlı duruşlardan** (`downtime_logs`, ≥ `min_downtime_seconds`) gelir. Mikro duruşlar çalışma süresinde kalır ve performans kaybı olarak görünür.
 - **Nedeni atanmamış duruşlar** plansız sayılır (operatör neden atayana kadar). Operatör "planned" kategorili bir neden atarsa o süre planlı süreden düşülür.
-- **Makine vardiya planı** (`machine_shifts`): her makinenin planlı süresi yalnızca atandığı vardiyalardan gelir. Makinenin vardiyası olmayan zamandaki duruş kayıp sayılmaz, Pareto'ya girmez (`excluded_*` olarak bildirilir) ve operatörden neden beklenmez (`off_plan`). Atamalar ve vardiya tanımları geçmiş tutmaz; raporlar güncel plana göre yeniden hesaplanır (geçerlilik tarihli plan: §14, aşama 8).
+- **Hat vardiya planı** (`line_plans`): planlama birimi hattır (tekil makine tek makineli hattır); makineler hattının planını kullanır. Bir vardiya örneği, **başladığı yerel günü** kapsayan plan kaydının düzeninde varsa planlıdır; o günü kapsayan kayıt yoksa fabrikanın bütün vardiyaları planlıdır. Hattın vardiyası olmayan zamandaki duruş kayıp sayılmaz, Pareto'ya girmez (`excluded_*` olarak bildirilir) ve operatörden neden beklenmez (`off_plan`).
+- **Geçmiş korunur:** her gün için o gün geçerli vardiya sürümü (`shift_versions.valid_from`) ve plan kaydı kullanılır. Varsayılan düzen, bitiş tarihi olmayan plan kaydıdır (değiştirmek de tarihlidir). Başlamış bir planda kullanılan düzenin vardiyaları değiştirilemez (409; yeni düzen oluşturulur). Geçmiş tarihli plan/sürüm değişikliği mümkündür, arayüz uyarır.
+- **Fabrikalar:** her hat yalnızca kendi fabrikasının vardiyalarını kullanır. Birden çok fabrikayı kapsayan raporda "Bu vardiya" ön ayarı ve vardiya gruplaması fabrika seçimi ister (422); canlı özet her fabrikayı kendi mevcut vardiyasıyla hesaplar.
 - **Verisiz süre** (vardiya içinde hiç durum aralığı olmayan zaman; ör. ingestion veya edge kapalıyken) makineye ne kayıp ne kazanç yazılır: planlı süreden düşülür, `no_data_seconds` olarak raporlanır ve uyarı üretilir.
 - **Adetler** yalnızca `counter_deltas_1m` toplamından gelir (bkz. §6.3). Dakika kovası, başlangıcı planlı sürede ise OEE'ye dahildir; planlı süre dışındaki üretim `off_plan_count` olarak ayrıca raporlanır. Hurda: `scrap_source = 'plc'` ise sayaç farkı, `manual` ise `manual_scrap_entries` toplamı (toplam adetle sınırlı).
 - **İdeal çevrim süresi**, ilgili dakikada makinede çalışan iş emrinin (`production_order_runs`) ürününe göre `product_machine_rates` tablosundan alınır. İş emri olmadan veya çevrim süresi tanımsız üretilen adetler (`unattributed_count`) performansa girmez; üretildikleri "hızı bilinmeyen" dilimin (iş emri/çevrim süresi olmayan kesintisiz planlı süre) çalışma süresi de paydan düşülür (`unattributed_run_seconds`) ve uyarı üretilir. Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez. Hızı bilinmeyen ama üretimsiz dilim paydada kalır (hız kaybıdır). Bütün çalışma süresi hızı bilinmeyen dilimdeyse Performance ve OEE `null` döner (sessizce 0 veya 1 yazılmaz). Kalite bütün adetlerle hesaplanır.
@@ -273,8 +278,12 @@ OEE               = A × P × Q
 
 ```
 POST   /api/auth/login | /api/auth/refresh | /api/auth/logout
-CRUD   /api/areas, /api/lines, /api/machines, /api/products, /api/shifts, /api/downtime-reasons, /api/users
-GET    /api/hierarchy                   (alan → hat → makine ağacı)
+CRUD   /api/sites, /api/areas, /api/lines, /api/machines, /api/products, /api/downtime-reasons, /api/users
+GET    /api/hierarchy                   (alan → hat → makine ağacı; alanlar site_id taşır)
+GET/POST /api/shifts?site_id            PUT /api/shifts/{id} (valid_from: o günden itibaren yeni sürüm; null → bütün geçmiş)
+DELETE /api/shifts/{id}                 DELETE /api/shifts/{id}/versions/{vid} (sürümü geri al)
+CRUD   /api/work-patterns?site_id       (başlamış planda kullanılan düzenin vardiyaları değişmez)
+GET    /api/line-plans?from&to&site_id&line_id    POST /api/line-plans/apply (hatlar × aralık → düzen; kesişen kayıtlar bölünür)
 PUT    /api/products/{id}/rates         GET/PATCH /api/settings
 GET    /api/auth/me                     /api/docs (OpenAPI)
 GET/PUT /api/machines/{id}/plc          POST /api/machines/{id}/plc/validate   (POST .../plc/test → aşama 7)
@@ -285,10 +294,10 @@ PATCH  /api/downtimes/{id}              (neden atama + not)
 GET/POST /api/scrap                     DELETE /api/scrap/{id} (engineer+)
 GET    /api/operator/machines/{id}      (aktif iş emri, kuyruk, nedeni atanmamış duruşlar — tek çağrı)
 
-# Raporlar — ortak parametreler: scope=plant|area|line|machine, id, from/to (ISO-8601) veya
+# Raporlar — ortak parametreler: scope=plant|site|area|line|machine, id, from/to (ISO-8601) veya
 # preset=current_shift|today|yesterday|last_24h|last_7_days|this_week|this_month, format=json|csv
 GET    /api/oee?group_by=none|hour|shift|day|week&breakdown=none|machine|line
-GET    /api/oee/live                    (mevcut vardiya, makine başına)
+GET    /api/oee/live                    (mevcut vardiya, makine başına; birden çok fabrikada `sites[]` her biri kendi vardiyasıyla)
 GET    /api/reports/downtime-pareto     (azalan sıralı, kümülatif pay; "Nedeni atanmamış" dahil; vardiya dışında kalan süre `excluded_seconds`/`excluded_count`)
 GET    /api/reports/state-timeline      (gantt: durum aralıkları + duruşlar + vardiyalar)
 GET    /api/reports/production?group_by=...
@@ -312,8 +321,9 @@ Büyük zaman aralıklarında `/api/telemetry` ham veriyi doğrudan döndürmez;
 | **Makine Detayı** | herkes | Durum zaman çizelgesi (gantt), canlı tag grafikleri, vardiya OEE dağılımı, son duruşlar. |
 | **Raporlar** | herkes | Bkz. §11.2. |
 | **Operatör Ekranı** | operator+ | Tablete uygun, büyük dokunmatik butonlar: açık duruşa neden ata, iş emri başlat/bitir, hurda gir. Tek makine veya hat seçilerek sabitlenir. |
-| **PLC Konfigüratörü** | engineer+ | Hiyerarşi ağacı, makine formu, tag tablosu (rol seçimi, adres doğrulama), bağlantı testi, akış önizleme (fark görünümü) ve deploy. |
-| **Tanımlar** | engineer+ | Ürünler ve çevrim süreleri, vardiyalar, planlı duruşlar, duruş nedenleri. |
+| **Vardiya Planı** | herkes (düzenleme engineer+) | Hat × gün takvimi; hücreler sürüklenerek seçilir, seçime çalışma düzeni atanır (süreli veya süresiz). |
+| **PLC Konfigüratörü** | engineer+ | Fabrika → alan → hat/tekil makine ağacı, makine formu, tag tablosu (rol seçimi, adres doğrulama), bağlantı testi, akış önizleme (fark görünümü) ve deploy. |
+| **Tanımlar** | engineer+ | Ürünler ve çevrim süreleri, vardiyalar (sürümlü) ve planlı duruşlar, çalışma düzenleri, duruş nedenleri. |
 | **Kullanıcılar** | admin | Kullanıcı ve rol yönetimi. |
 
 ### 11.2. Raporlama Ekranları — Tasarım İlkeleri
@@ -399,4 +409,4 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 5 | Ön yüz | Canlı panel, makine detayı, operatör ekranı, konfigüratör, raporlar |
 | 6 | Sağlamlaştırma | TLS, retention/partition job'ları, uçtan uca testler, dokümantasyon |
 | 7 | Saha doğrulaması | Fiziksel S7-1200/1500 test PLC'si ile bağlantı, PLC bağlantı testi uç noktası, gerçek adreslerle akış doğrulaması |
-| 8 | Fabrika seviyesi (**ikinci fabrikadan önce zorunlu**) | `sites` tablosu ve `areas.site_id`; vardiya, planlı duruş, saat dilimi ve bakım saati gibi şu an sistem genelinde tek olan ayarların fabrika bazına taşınması; ekranlarda ve raporlarda fabrika seçimi/filtresi; gerekirse kullanıcıların fabrikaya göre yetkilendirilmesi; **vardiya planının geçmişinin tutulması**: vardiya tanımları, planlı duruşlar ve makine vardiya atamaları (`machine_shifts`) geçerlilik tarihli sürümler olarak saklanır, rapor motoru her gün için o gün geçerli sürümü kullanır, düzenleme ekranında "şu tarihten itibaren geçerli" alanı olur; mevcut kayıtlar başlangıcı açık ilk sürüm olur. **Tetikleyici:** bir makinenin vardiya düzeni (vardiya saatleri/molaları veya makine ataması) bu aşamadan önce gerçekten değişecekse, geçmişin tutulması o değişiklikten önce ayrı bir iş olarak yapılır; o zamana kadar değişiklikler dönem başında yapılır ve önceki dönemin raporları CSV olarak saklanır. Açık tasarım soruları: UNS topic'ine fabrika eklenecek mi (`factory/{site}/{area}/…`, mevcut akışların yeniden dağıtımı gerekir) yoksa fabrika alandan mı çözülecek; alan slug'larının benzersizliği fabrika içinde mi olacak; mevcut Fabrika 1 verisinin taşınması |
+| 8 | Fabrika seviyesi ve vardiya planlaması — **uygulandı (2026-11-18, V006)** | `sites`, `areas.site_id`; tekil makine = `is_standalone` tek makineli hat; vardiyalar fabrika bazında ve sürümlü (`shift_versions`); çalışma düzenleri; hat planı (`line_plans`, planlama birimi hat; varsayılan düzen = süresiz kayıt); `machine_shifts` kaldırıldı. Ekranlar: konfigüratörde fabrika seviyesi ve tekil makine, Tanımlar → Vardiyalar'da sürümler ve çalışma düzenleri, yeni **Vardiya planı** ekranı, raporlarda fabrika kapsamı (tek fabrikada gizli), canlı panelde fabrika başına vardiya. Fabrika bazında yetki ve saat dilimi gerekmedi (her fabrika ayrı sunucu, Buzdolabı 1 + 2 aynı sunucuda ortak yetkiyle; hepsi Türkiye'de). UNS topic'i değişmedi. Sahaya boş veritabanıyla kurulur: Buzdolabı 2 hiyerarşisi `b2-` slug'larıyla yeniden tanımlanır, Mekanik'in akışı yeniden dağıtılır. **Sonraya bırakılanlar:** istisnalar (bayram/tatil "üretim yok", fazla mesai "ek vardiya") planın üstüne ayrı bir katman olarak eklenir. **Ayrı iş (montaj bandı devreye girmeden önce):** seri hatta hat OEE'si hattın çıkışına (son istasyon sayacı, darboğaz çevrimi) göre hesaplanmalı; şu an makine toplamı alınıyor. |

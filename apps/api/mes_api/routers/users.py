@@ -24,6 +24,7 @@ _HISTORY = """CAST(CASE WHEN
     OR EXISTS (SELECT 1 FROM dbo.production_orders WHERE created_by = u.id)
     OR EXISTS (SELECT 1 FROM dbo.machine_plc_configs WHERE updated_by = u.id)
     OR EXISTS (SELECT 1 FROM dbo.flow_deployments WHERE deployed_by = u.id)
+    OR EXISTS (SELECT 1 FROM dbo.line_plans WHERE created_by = u.id)
     THEN 1 ELSE 0 END AS bit) AS has_history"""
 
 

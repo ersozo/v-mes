@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import unique
+from conftest import default_site_id, make_site, unique
 
 TAGS = [
     {"name": "total_count", "address": "db1,di0", "role": "total_count", "unit": "pcs"},
@@ -11,7 +11,7 @@ TAGS = [
 
 @pytest.fixture
 def line(client, admin):
-    area = client.post("/api/areas", headers=admin, json={"slug": unique("area"), "name": "Test Alanı"}).json()
+    area = client.post("/api/areas", headers=admin, json={"site_id": default_site_id(client, admin), "slug": unique("area"), "name": "Test Alanı"}).json()
     return client.post("/api/lines", headers=admin, json={"area_id": area["id"], "slug": "hat-1", "name": "Hat 1"}).json()
 
 
@@ -34,7 +34,7 @@ def test_create_machine_with_plc_normalizes_addresses(client, admin, line):
 
 
 def test_slug_and_duplicate_rules(client, admin, line):
-    assert client.post("/api/areas", headers=admin, json={"slug": "Büyük Harf", "name": "x"}).status_code == 422
+    assert client.post("/api/areas", headers=admin, json={"site_id": default_site_id(client, admin), "slug": "Büyük Harf", "name": "x"}).status_code == 422
     assert client.post("/api/lines", headers=admin, json={"area_id": line["area_id"], "slug": "hat-1", "name": "Aynı"}).status_code == 409
     code = make_machine(client, admin, line).json()["code"]
     assert make_machine(client, admin, line, code=code).status_code == 409
@@ -102,3 +102,39 @@ def test_hierarchy_tree(client, admin, line):
     tree = client.get("/api/hierarchy", headers=admin).json()
     area = next(a for a in tree if a["id"] == line["area_id"])
     assert area["lines"][0]["machines"][0]["has_plc_config"] is True
+
+
+def test_sites_and_area_site(client, admin, users):
+    site = make_site(client, admin)
+    assert site in client.get("/api/sites", headers=users["viewer"]).json()
+    assert client.post("/api/sites", headers=users["operator"], json={"slug": unique("s"), "name": "x"}).status_code == 403
+    # Birden çok fabrika varken alanın fabrikası seçilmeli
+    assert client.post("/api/areas", headers=admin, json={"slug": unique("a"), "name": "A"}).status_code == 422
+    area = client.post("/api/areas", headers=admin, json={"site_id": site["id"], "slug": unique("a"), "name": "A"}).json()
+    assert area["site_id"] == site["id"]
+    assert next(a for a in client.get("/api/hierarchy", headers=admin).json() if a["id"] == area["id"])["site_id"] == site["id"]
+    assert client.patch(f"/api/sites/{site['id']}", headers=admin, json={"name": "Buzdolabı 2"}).json()["name"] == "Buzdolabı 2"
+    assert client.delete(f"/api/sites/{site['id']}", headers=admin).status_code == 409     # alanı var
+    client.delete(f"/api/areas/{area['id']}", headers=admin)
+    assert client.delete(f"/api/sites/{site['id']}", headers=admin).status_code == 204
+
+
+def test_standalone_machine_line(client, admin, line):
+    solo = client.post("/api/lines", headers=admin, json={"area_id": line["area_id"], "slug": unique("solo"), "name": "Pres 5",
+                                                           "is_standalone": True}).json()
+    assert solo["is_standalone"] is True
+    assert make_machine(client, admin, solo).status_code == 201
+    r = make_machine(client, admin, solo)
+    assert r.status_code == 422 and "Tekil" in r.text
+    # İki makineli hat tekil yapılamaz; başka hattaki makine tekil hatta taşınamaz
+    first, second = make_machine(client, admin, line).json(), make_machine(client, admin, line).json()
+    assert client.patch(f"/api/lines/{line['id']}", headers=admin, json={"is_standalone": True}).status_code == 422
+    assert client.patch(f"/api/machines/{first['id']}", headers=admin, json={"line_id": solo["id"]}).status_code == 422
+    assert client.patch(f"/api/machines/{second['id']}", headers=admin, json={"name": "Ad"}).status_code == 200
+
+
+def test_line_cannot_move_to_another_site(client, admin, line):
+    other = make_site(client, admin)
+    area = client.post("/api/areas", headers=admin, json={"site_id": other["id"], "slug": unique("a"), "name": "A"}).json()
+    r = client.patch(f"/api/lines/{line['id']}", headers=admin, json={"area_id": area["id"]})
+    assert r.status_code == 422 and "fabrika" in r.text

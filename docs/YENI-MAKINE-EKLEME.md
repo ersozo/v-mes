@@ -87,7 +87,14 @@ Ardından **Kontrol**: tüm maddeler ✓ olmalı (erişim, kimlik doğrulama, No
 
 ## 6. Makineyi tanımlama
 
-**PLC konfigüratörü** → (gerekirse alan ve hat ekleyin) → hattın yanındaki **+** → makine:
+**PLC konfigüratörü** → fabrika → (gerekirse alan ekleyin; kısa adı fabrika önekli, ör. `b2-mekanik-imalat`) → alanın yanındaki **+**:
+
+- **Seri hat** (ör. montaj bandı): *Tekil makine* işaretsiz bir hat ekleyin, sonra hattın yanındaki **+** ile istasyonları/makineleri ekleyin.
+- **Tek başına makine** (ör. Mekanik): *Tekil makine* işaretli bir hat ekleyin. Hat adı genellikle makinenin adıdır. Kaydedince doğrudan makine formu açılır; ekranlarda hat seviyesi görünmez. Tekil makinede en fazla bir makine olabilir.
+
+Vardiya planı hat bazındadır: seri hattaki bütün makineler hattın planını, tekil makine kendi planını kullanır.
+
+Makine formu:
 
 | Alan | Açıklama |
 |---|---|
@@ -154,6 +161,8 @@ Seri istasyonlu makinelerde her istasyonun **koşu bitine** (Bool) tag tablosund
 **Tanımlar → Ürünler:** makinenin ürettiği her ürün/model için **bu makinedeki ideal çevrim süresini** (saniye) girin. Performans ve OEE bu olmadan hesaplanmaz. Gerekirse **Vardiyalar** ve **Duruş nedenleri** de güncellenir.
 
 ## 11. Kullanıma alma
+
+- **Vardiya planı** ekranında hattın/tekil makinenin hangi vardiyalarda üretim yapacağını girin (hücreleri sürükleyip çalışma düzeni seçin; kalıcı düzen için *Süresiz*). Plan girilmemiş günlerde fabrikanın bütün vardiyaları planlı sayılır; vardiyası olmayan zamandaki duruşlar kayıp sayılmaz.
 
 - Operatörler **Operatör ekranı**nda makineyi seçer (tablet bunu hatırlar), iş emrini başlatır, duruşlara neden girer, hurda girer.
 - **İş emri olmadan yapılan üretimde performans ve OEE hesaplanmaz** (ideal hız bilinmez); ekranlar bunu belirtir.

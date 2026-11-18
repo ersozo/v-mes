@@ -1,12 +1,12 @@
 """OEE motoru — beklenen değerler elle hesaplanmıştır."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from mes_api.oee import intervals as iv
-from mes_api.oee.calendar import PlannedStopDef, PlantPlan, ShiftDef, planned_windows, shift_instances
+from mes_api.oee.calendar import PlannedStopDef, PlanRange, PlantPlan, ShiftDef, planned_windows, shift_instances
 from mes_api.oee.engine import Downtime, MachineData, OrderRun, compute, periods
 
 IST = ZoneInfo("Europe/Istanbul")   # UTC+3, yaz saati yok
@@ -177,22 +177,70 @@ def test_night_shift_crosses_midnight_with_planned_stop():
     assert i.named_stops == (("Yemek", utc(23), utc(23, 30)),)
 
 
-def test_plant_plan_per_machine():
-    # Gündüz 08–16 ve Akşam 16–24 (yerel); makine 2 yalnızca gündüz çalışır, makine 1 atamasız (hepsi)
+def test_line_plan_selects_shifts_per_line():
+    # Gündüz 08–16 ve Akşam 16–24 (yerel); hat 2'nin planı yalnızca gündüz, hat 1 plansız (bütün vardiyalar)
     evening = ShiftDef(2, "Akşam", time(16), time(0), 127, (PlannedStopDef("Çay", time(20), 15),))
     inst = shift_instances([DAY_SHIFT, evening], utc(-3 + 24, day=18), utc(21), IST)
-    plan = PlantPlan(inst, {2: frozenset({1})})
-    assert plan.for_machine(1).shift_windows == [(utc(5), utc(21))]
-    assert plan.for_machine(2).shift_windows == [(utc(5), utc(13))]
-    assert plan.for_machine(2).planned_stops == [(utc(9), utc(9, 30))]
-    assert plan.for_machine(3) is plan.for_machine(1)                 # aynı atama → aynı plan
+    plan = PlantPlan(inst, {1: 0, 2: 0}, {2: [PlanRange(date(2026, 10, 1), None, frozenset({1}))]})
+    assert plan.for_line(1).shift_windows == [(utc(5), utc(21))]
+    assert plan.for_line(2).shift_windows == [(utc(5), utc(13))]
+    assert plan.for_line(2).planned_stops == [(utc(9), utc(9, 30))]
+    assert plan.for_line(1) is plan.for_line(1)                       # önbellek
 
-    # Akşam vardiyasındaki 2 saatlik duruş yalnızca iki vardiyada da çalışan makinede kayıptır
+    # Akşam vardiyasındaki 2 saatlik duruş yalnızca iki vardiyada da çalışan hatta kayıptır
     data = machine(state_intervals=[(utc(5), utc(21))], downtimes=[Downtime(utc(14), utc(16), "unplanned")])
-    all_shifts = compute(data, (utc(5), utc(21)), plan.for_machine(1).shift_windows, plan.for_machine(1).planned_stops, utc(23))
-    day_only = compute(data, (utc(5), utc(21)), plan.for_machine(2).shift_windows, plan.for_machine(2).planned_stops, utc(23))
+    all_shifts = compute(data, (utc(5), utc(21)), plan.for_line(1).shift_windows, plan.for_line(1).planned_stops, utc(23))
+    day_only = compute(data, (utc(5), utc(21)), plan.for_line(2).shift_windows, plan.for_line(2).planned_stops, utc(23))
     assert all_shifts.unplanned_downtime_seconds == 7200 and day_only.unplanned_downtime_seconds == 0
     assert day_only.planned_seconds == (480 - 30) * 60
+
+
+def test_line_plan_changes_by_date_and_empty_pattern():
+    # 19–20 Ekim: 1 vardiya; 21 Ekim: üretim yok (boş düzen); 22 Ekim: plan yok → bütün vardiyalar
+    evening = ShiftDef(2, "Akşam", time(16), time(0), 127, ())
+    inst = shift_instances([DAY_SHIFT, evening], utc(0), utc(0, day=23), IST)
+    plan = PlantPlan(inst, {7: 0}, {7: [PlanRange(date(2026, 10, 19), date(2026, 10, 20), frozenset({1})),
+                                         PlanRange(date(2026, 10, 21), date(2026, 10, 21), frozenset())]})
+    by_day: dict[str, list[str]] = {}
+    for i in plan.for_line(7).instances:
+        by_day.setdefault(i.local_date.isoformat(), []).append(i.name)
+    assert by_day == {"2026-10-19": ["Gündüz"], "2026-10-20": ["Gündüz"], "2026-10-22": ["Gündüz", "Akşam"]}
+
+
+def test_plan_day_is_the_shift_start_day():
+    # Gece vardiyası 22–06: 20 Ekim gecesi 20 Ekim planına aittir (21 Ekim sabahına sarksa da)
+    night = ShiftDef(3, "Gece", time(22), time(6), 127, ())
+    inst = shift_instances([night], utc(0, day=20), utc(0, day=22), IST)
+    plan = PlantPlan(inst, {1: 0}, {1: [PlanRange(date(2026, 10, 21), None, frozenset())]})
+    # 19 Ekim gecesi pencereye sarkar; 21 Ekim gecesi "üretim yok" planına düşer
+    assert [i.local_date.isoformat() for i in plan.for_line(1).instances] == ["2026-10-19", "2026-10-20"]
+
+
+def test_line_uses_only_its_site_shifts():
+    f1 = ShiftDef(1, "F1 Gündüz", time(8), time(16), 127, (), site_id=1)
+    f2 = ShiftDef(2, "F2 Gündüz", time(7), time(15), 127, (), site_id=2)
+    inst = shift_instances([f1, f2], utc(0), utc(23), IST)
+    plan = PlantPlan(inst, {10: 1, 20: 2})
+    assert plan.for_line(10).shift_windows == [(utc(5), utc(13))]
+    assert plan.for_line(20).shift_windows == [(utc(4), utc(12))]
+
+
+def test_shift_versions_apply_from_their_day():
+    # 21 Ekim'den itibaren gündüz vardiyası 07–15 ve yemeği 11:30'da
+    v1 = ShiftDef(1, "Gündüz", time(8), time(16), 127, (PlannedStopDef("Yemek", time(12), 30),))
+    v2 = ShiftDef(1, "Gündüz", time(7), time(15), 127, (PlannedStopDef("Yemek", time(11, 30), 30),), valid_from=date(2026, 10, 21))
+    inst = shift_instances([v2, v1], utc(0, day=20), utc(0, day=22), IST)
+    assert [(i.local_date.isoformat(), i.start, i.end) for i in inst] == [
+        ("2026-10-20", utc(5, day=20), utc(13, day=20)),
+        ("2026-10-21", utc(4, day=21), utc(12, day=21)),
+    ]
+    assert inst[1].planned_stops == ((utc(8, 30, day=21), utc(9, day=21)),)
+
+
+def test_shift_starting_later_has_no_earlier_instances():
+    new = ShiftDef(5, "Ek vardiya", time(16), time(0), 127, (), valid_from=date(2026, 10, 21))
+    inst = shift_instances([new], utc(0, day=19), utc(0, day=23), IST)
+    assert [i.local_date.isoformat() for i in inst] == ["2026-10-21", "2026-10-22"]
 
 
 def test_days_mask_respected():
