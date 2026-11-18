@@ -5,8 +5,9 @@ import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
 import { api } from "../lib/api";
-import { dateTime } from "../lib/format";
-import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, PlcConfig, Site, Tag, TagRole } from "../lib/types";
+import { can, useAuth } from "../lib/auth";
+import { dateTime, num } from "../lib/format";
+import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, MachineUsage, PlcConfig, Site, Tag, TagRole } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
 type Sel = { kind: "site" | "area" | "line" | "machine"; id: number | null; parent?: number };
@@ -294,7 +295,7 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
   const [m, setM] = useState({ line_id: lineId ?? lines[0]?.id ?? 0, code: "", name: "", is_active: true, state_source: "tag" as "tag" | "counter", counter_idle_seconds: 120, scrap_source: "manual" as "plc" | "manual" });
   const [plc, setPlc] = useState<PlcConfig>(emptyPlc);
   const [validation, setValidation] = useState<Validation | null>(null);
-  const del = useDelete(`/api/machines/${id}`, onDeleted);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   useEffect(() => {
     if (!detail.data) return;
@@ -343,7 +344,10 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
 
   return (
     <FormCard title={id ? `Makine: ${m.name}` : "Yeni makine"} onSave={() => save.mutate()} saving={save.isPending} error={save.error}
-      onDelete={id ? () => del.mutate() : undefined} deleting={del.isPending} deleteError={del.error}>
+      onDelete={id ? () => setDeleteOpen(true) : undefined}>
+      {id !== null && detail.data && (
+        <DeleteMachineDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} machine={detail.data} onDeleted={onDeleted} />
+      )}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Field label="Makine kodu (UNS)" hint={id ? "Kod sonradan değiştirilemez" : "küçük harf, rakam, tire — ör. cnc-03"}>
           {(fid) => <Input id={fid} value={m.code} disabled={id !== null} onChange={(e) => setM({ ...m, code: e.target.value })} />}
@@ -488,6 +492,93 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
         )}
       </div>
     </FormCard>
+  );
+}
+
+/**
+ * Makine silme. Üretim geçmişi veya iş emri olan makine silinmez, pasifleştirilir. Yönetici hatalı yaratılmış makineyi
+ * verisiyle birlikte silebilir: makine önce pasifleştirilmiş olmalı (ingestion yazmayı bıraksın) ve kodu yazılarak onaylanır.
+ */
+function DeleteMachineDialog({ open, onClose, machine, onDeleted }: { open: boolean; onClose: () => void; machine: MachineDetail; onDeleted: () => void }) {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const admin = can(user, "admin");
+  const [typed, setTyped] = useState("");
+  const usage = useQuery({
+    queryKey: ["machine-usage", machine.id],
+    queryFn: () => api<MachineUsage>(`/api/machines/${machine.id}/usage`),
+    enabled: open,
+    // Pasifleştirme sonrası bekleme süresi dolana kadar yenile
+    refetchInterval: (q) => (q.state.data && !q.state.data.is_active && q.state.data.purge_wait_seconds > 0 ? 5000 : false),
+  });
+  useEffect(() => { if (open) setTyped(""); }, [open]);
+  const done = () => { void qc.invalidateQueries(); onClose(); onDeleted(); };
+  const del = useMutation({ mutationFn: () => api(`/api/machines/${machine.id}`, { method: "DELETE" }), onSuccess: done });
+  const purge = useMutation({
+    mutationFn: () => api(`/api/machines/${machine.id}?purge=true&confirm_code=${encodeURIComponent(typed)}`, { method: "DELETE" }),
+    onSuccess: done,
+  });
+  const deactivate = useMutation({
+    mutationFn: () => api(`/api/machines/${machine.id}`, { method: "PATCH", json: { is_active: false } }),
+    onSuccess: () => void qc.invalidateQueries(),
+  });
+  const u = usage.data;
+  const blocked = !!u && (u.has_history || u.orders > 0);
+  const counts = u
+    ? ([[u.state_intervals, "durum kaydı"], [u.counter_minutes, "dakikalık sayaç"], [u.telemetry, "telemetri okuması"],
+        [u.downtimes, "duruş"], [u.scrap_entries, "hurda girişi"], [u.orders, "iş emri"]] as const)
+        .filter(([n]) => n > 0).map(([n, label]) => `${num(n)} ${label}`).join(", ")
+    : "";
+
+  return (
+    <Dialog open={open} onClose={onClose} title={`Makineyi sil: ${machine.code}`}
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Vazgeç</Button>
+        {u && !blocked && <Button variant="danger" icon={<Trash2 className="size-4" />} loading={del.isPending} onClick={() => del.mutate()}>Sil</Button>}
+        {u && blocked && u.is_active && <Button variant="primary" loading={deactivate.isPending} onClick={() => deactivate.mutate()}>Pasifleştir</Button>}
+      </>}>
+      {!u ? <Spinner /> : (
+        <div className="space-y-4">
+          {!!(del.error || purge.error || deactivate.error) && <ErrorBox error={del.error || purge.error || deactivate.error} />}
+          {!blocked ? (
+            <p>Makinenin üretim verisi ve iş emri yok. PLC konfigürasyonu ve ürün çevrim süreleri de silinir.</p>
+          ) : (
+            <>
+              <p>
+                {u.has_history ? "Makinenin üretim geçmişi var" : "Makineye ait iş emirleri var"}
+                {u.first_ts && <> ({dateTime(u.first_ts)} – {dateTime(u.last_ts)})</>}: {counts}.
+              </p>
+              <p className="text-ink-2">
+                {u.is_active ? "Geçmişi korumak için makineyi silmek yerine pasifleştirin; raporlarda geçmişi görünmeye devam eder." : "Makine pasif; geçmişi raporlarda korunuyor."}
+              </p>
+              {admin && (
+                <div className="space-y-2 rounded-lg border border-line p-3">
+                  <div className="font-medium text-danger">Verisiyle birlikte sil</div>
+                  <p className="text-[13px] text-ink-2">
+                    Yalnızca hatalı yaratılmış makineler için. Makinenin bütün verisi (yukarıdakilerin hepsi) kalıcı olarak silinir ve raporlardan çıkar; geri alınamaz.
+                  </p>
+                  {u.is_active ? (
+                    <p className="text-[13px]">Önce makineyi pasifleştirin (veri yazımı durur).</p>
+                  ) : u.purge_wait_seconds > 0 ? (
+                    <p className="text-[13px]">Veri yazımının durması bekleniyor: yaklaşık {u.purge_wait_seconds} sn.</p>
+                  ) : (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <Field label={`Onaylamak için makine kodunu yazın: ${machine.code}`}>
+                        {(fid) => <Input id={fid} className="w-56" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />}
+                      </Field>
+                      <Button variant="danger" icon={<Trash2 className="size-4" />} disabled={typed !== machine.code} loading={purge.isPending} onClick={() => purge.mutate()}>
+                        Verisiyle birlikte sil
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {machine.has_plc_config && <p className="text-[12px] text-muted">Makine dağıtılmışsa sildikten sonra edge'i yeniden dağıtın; aksi hâlde HUBBOX PLC'yi okumaya devam eder.</p>}
+        </div>
+      )}
+    </Dialog>
   );
 }
 

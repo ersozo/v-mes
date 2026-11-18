@@ -5,6 +5,7 @@ Tekil makine, is_standalone işaretli tek makineli hattır (ekranda hat seviyesi
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Annotated, Literal
 
@@ -20,6 +21,7 @@ from mes_api.security import TokenUser
 from mes_api.types import UtcDatetime
 
 router = APIRouter(prefix="/api", tags=["hierarchy"])
+log = logging.getLogger("mes_api.hierarchy")
 
 SLUG = r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
 Slug = Annotated[str, Field(pattern=SLUG)]
@@ -419,17 +421,93 @@ def update_machine(machine_id: int, body: MachinePatch, _: TokenUser = Depends(c
     return get_machine(machine_id, conn)
 
 
-@router.delete("/machines/{machine_id}", status_code=204, dependencies=[Depends(can_configure)])
-def delete_machine(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -> Response:
-    """Geçmiş verisi olan makine silinemez (409); bunun yerine is_active=false yapın."""
-    _machine(conn, machine_id)
-    history = fetch_one(conn, """
-        SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.machine_state_intervals WHERE machine_id = %(m)s)
-                      OR EXISTS (SELECT 1 FROM dbo.counter_deltas_1m WHERE machine_id = %(m)s)
-                      OR EXISTS (SELECT 1 FROM dbo.machine_telemetry WHERE machine_id = %(m)s)
-                    THEN 1 ELSE 0 END AS has_history""", {"m": machine_id})
-    if history and history["has_history"]:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Makinenin üretim geçmişi var; silmek yerine pasifleştirin")
+class MachineUsage(BaseModel):
+    """Makineye bağlı kayıtlar. has_history: üretim verisi var (silinemez, pasifleştirilir; yönetici verisiyle silebilir)."""
+
+    state_intervals: int
+    counter_minutes: int
+    telemetry: int
+    downtimes: int
+    scrap_entries: int
+    orders: int
+    first_ts: UtcDatetime | None
+    last_ts: UtcDatetime | None
+    has_history: bool
+    is_active: bool
+    # Pasifleştirildikten sonra ingestion'ın makine listesini yenilemesi için beklenen süre (sn); 0 → verisiyle silinebilir
+    purge_wait_seconds: int
+
+
+PURGE_WAIT_SECONDS = 60   # ingestion kayıt yenileme aralığının (REGISTRY_REFRESH_MS, 30 sn) iki katı
+
+
+def _usage(conn: pymssql.Connection, machine_id: int) -> dict:
+    row = fetch_one(conn, """
+        SELECT (SELECT COUNT(*) FROM dbo.machine_state_intervals WHERE machine_id = %(m)s) AS state_intervals,
+               (SELECT COUNT(*) FROM dbo.counter_deltas_1m WHERE machine_id = %(m)s) AS counter_minutes,
+               (SELECT COUNT_BIG(*) FROM dbo.machine_telemetry WHERE machine_id = %(m)s) AS telemetry,
+               (SELECT COUNT(*) FROM dbo.downtime_logs WHERE machine_id = %(m)s) AS downtimes,
+               (SELECT COUNT(*) FROM dbo.manual_scrap_entries WHERE machine_id = %(m)s) AS scrap_entries,
+               (SELECT COUNT(*) FROM dbo.production_orders WHERE machine_id = %(m)s) AS orders,
+               (SELECT MIN(start_ts) FROM dbo.machine_state_intervals WHERE machine_id = %(m)s) AS first_ts,
+               (SELECT MAX(ISNULL(end_ts, start_ts)) FROM dbo.machine_state_intervals WHERE machine_id = %(m)s) AS last_ts,
+               m.is_active,
+               CASE WHEN m.is_active = 1 THEN %(wait)s
+                    ELSE CASE WHEN DATEDIFF(second, m.updated_at, SYSUTCDATETIME()) >= %(wait)s THEN 0
+                              ELSE %(wait)s - DATEDIFF(second, m.updated_at, SYSUTCDATETIME()) END END AS purge_wait_seconds
+        FROM dbo.machines m WHERE m.id = %(m)s""", {"m": machine_id, "wait": PURGE_WAIT_SECONDS})
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Makine bulunamadı")
+    row["has_history"] = bool(row["state_intervals"] or row["counter_minutes"] or row["telemetry"] or row["downtimes"] or row["scrap_entries"])
+    return row
+
+
+@router.get("/machines/{machine_id}/usage", response_model=MachineUsage, dependencies=[Depends(can_configure)])
+def machine_usage(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -> dict:
+    return _usage(conn, machine_id)
+
+
+@router.delete("/machines/{machine_id}", status_code=204)
+def delete_machine(machine_id: int, purge: bool = False, confirm_code: str | None = None,
+                   user: TokenUser = Depends(can_configure), conn: pymssql.Connection = Depends(get_db)) -> Response:
+    """Üretim geçmişi veya iş emri olan makine silinemez (409); bunun yerine is_active=false yapın.
+
+    purge=true (yalnızca yönetici): hatalı yaratılmış makineyi bütün verisiyle (durumlar, sayaçlar, telemetri, duruşlar,
+    hurda, iş emirleri) siler. Geri alınamaz. confirm_code makine kodu olmalı; makine en az PURGE_WAIT_SECONDS önce
+    pasifleştirilmiş olmalı (ingestion yazmayı bırakmış olsun).
+    """
+    m = _machine(conn, machine_id)
+    usage = _usage(conn, machine_id)
+    if not purge:
+        if usage["has_history"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Makinenin üretim geçmişi var; silmek yerine pasifleştirin")
+        if usage["orders"]:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Makineye ait {usage['orders']} iş emri var; silmek yerine pasifleştirin (yönetici iş emirleriyle birlikte silebilir)")
+    else:
+        if user.role != "admin":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Makineyi verisiyle silme yetkisi yalnızca yöneticidedir")
+        if confirm_code != m["code"]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Onay için makine kodunu yazın")
+        if usage["is_active"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Verisiyle silmeden önce makineyi pasifleştirin (veri yazımı durur)")
+        if usage["purge_wait_seconds"] > 0:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"Makine yeni pasifleştirildi; veri yazımının durması için {usage['purge_wait_seconds']} sn daha bekleyin")
+        params = {"m": machine_id}
+        orders = "SELECT id FROM dbo.production_orders WHERE machine_id = %(m)s"
+        for sql in (
+            f"DELETE FROM dbo.manual_scrap_entries WHERE machine_id = %(m)s OR production_order_id IN ({orders})",
+            f"DELETE FROM dbo.production_order_runs WHERE machine_id = %(m)s OR production_order_id IN ({orders})",
+            "DELETE FROM dbo.production_orders WHERE machine_id = %(m)s",
+            "DELETE FROM dbo.downtime_logs WHERE machine_id = %(m)s",
+            "DELETE FROM dbo.machine_state_intervals WHERE machine_id = %(m)s",
+            "DELETE FROM dbo.counter_deltas_1m WHERE machine_id = %(m)s",
+            "DELETE FROM dbo.machine_telemetry WHERE machine_id = %(m)s",
+        ):
+            execute(conn, sql, params)
+        log.warning("makine verisiyle silindi: %s (id %s) — %s, silen: %s", m["code"], machine_id,
+                    {k: usage[k] for k in ("state_intervals", "counter_minutes", "telemetry", "downtimes", "scrap_entries", "orders")}, user.username)
     execute(conn, "DELETE FROM dbo.counter_state WHERE machine_id = %s", (machine_id,))
     crud.delete(conn, "machines", machine_id, "Makine")
     conn.commit()

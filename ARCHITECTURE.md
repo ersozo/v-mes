@@ -287,6 +287,9 @@ GET    /api/line-plans?from&to&site_id&line_id    POST /api/line-plans/apply (ha
 PUT    /api/products/{id}/rates         GET/PATCH /api/settings
 GET    /api/auth/me                     /api/docs (OpenAPI)
 GET/PUT /api/machines/{id}/plc          POST /api/machines/{id}/plc/validate   (POST .../plc/test → aşama 7)
+GET    /api/machines/{id}/usage         DELETE /api/machines/{id} (geçmişi veya iş emri varsa 409 → pasifleştirin)
+DELETE /api/machines/{id}?purge=true&confirm_code=<kod>   (yalnızca admin: hatalı yaratılmış makineyi bütün verisiyle siler;
+                                        makine ≥ 60 sn önce pasifleştirilmiş olmalı — ingestion yazmayı bıraksın)
 GET    /api/flows/preview               POST /api/flows/deploy        GET /api/flows/deployments
 CRUD   /api/production-orders           POST /api/production-orders/{id}/start|pause|complete|cancel
 GET    /api/downtimes?machine_id&line_id&from&to&unassigned

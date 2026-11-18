@@ -147,3 +147,43 @@ def test_plc_host_is_trimmed_and_explained(client, admin, line):
     assert r.status_code == 422 and "PLC adresi" in r.text and "Port ayrı alana" in r.text
     r = make_machine(client, admin, line, plc={"host": "  ", "tags": TAGS})
     assert r.status_code == 422 and "PLC adresini girin" in r.text
+
+
+def test_delete_with_orders_and_admin_purge(client, admin, users, line, db):
+    m = make_machine(client, admin, line).json()
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.products (code, name) OUTPUT inserted.id VALUES (%s, N'Ürün')", (unique("p"),))
+        pid = cur.fetchone()["id"]
+        cur.execute("INSERT INTO dbo.production_orders (order_no, product_id, machine_id, target_qty, status) OUTPUT inserted.id "
+                    "VALUES (%s, %s, %s, 10, 'planned')", (unique("IE"), pid, m["id"]))
+        oid = cur.fetchone()["id"]
+    db.commit()
+    r = client.delete(f"/api/machines/{m['id']}", headers=admin)
+    assert r.status_code == 409 and "1 iş emri" in r.text
+
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.machine_state_intervals (machine_id, state, start_ts, end_ts) VALUES (%s, 'running', '2026-10-01 05:00', '2026-10-01 06:00')", (m["id"],))
+        cur.execute("INSERT INTO dbo.production_order_runs (production_order_id, machine_id, start_ts, end_ts) VALUES (%s, %s, '2026-10-01 05:00', '2026-10-01 06:00')", (oid, m["id"]))
+        cur.execute("INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts) VALUES (%s, '2026-10-01 05:10', '2026-10-01 05:20')", (m["id"],))
+    db.commit()
+    u = client.get(f"/api/machines/{m['id']}/usage", headers=admin).json()
+    assert (u["has_history"], u["orders"], u["downtimes"], u["is_active"]) == (True, 1, 1, True)
+    r = client.delete(f"/api/machines/{m['id']}", headers=admin)
+    assert r.status_code == 409 and "üretim geçmişi" in r.text
+
+    purge = f"/api/machines/{m['id']}?purge=true&confirm_code={m['code']}"
+    assert client.delete(purge, headers=users["engineer"]).status_code == 403
+    assert "pasifleştirin" in client.delete(purge, headers=admin).text            # aktif makine
+    client.patch(f"/api/machines/{m['id']}", headers=admin, json={"is_active": False})
+    r = client.delete(purge, headers=admin)
+    assert r.status_code == 409 and "bekleyin" in r.text                         # ingestion henüz yazmayı bırakmamış olabilir
+    with db.cursor() as cur:
+        cur.execute("UPDATE dbo.machines SET updated_at = DATEADD(minute, -2, SYSUTCDATETIME()) WHERE id = %s", (m["id"],))
+    db.commit()
+    assert client.get(f"/api/machines/{m['id']}/usage", headers=admin).json()["purge_wait_seconds"] == 0
+    assert client.delete(f"/api/machines/{m['id']}?purge=true&confirm_code=yanlis", headers=admin).status_code == 422
+    assert client.delete(purge, headers=admin).status_code == 204
+    assert client.get(f"/api/machines/{m['id']}", headers=admin).status_code == 404
+    with db.cursor() as cur:
+        cur.execute("SELECT COUNT(*) AS n FROM dbo.production_orders WHERE id = %s", (oid,))
+        assert cur.fetchone()["n"] == 0

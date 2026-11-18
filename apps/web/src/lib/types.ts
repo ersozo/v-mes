@@ -51,6 +51,22 @@ export interface MachineDetail extends Machine {
   plc: PlcConfig | null;
 }
 
+/** Makineye bağlı kayıtlar (silme diyaloğu) */
+export interface MachineUsage {
+  state_intervals: number;
+  counter_minutes: number;
+  telemetry: number;
+  downtimes: number;
+  scrap_entries: number;
+  orders: number;
+  first_ts: string | null;
+  last_ts: string | null;
+  has_history: boolean;
+  is_active: boolean;
+  /** Pasifleştirmeden sonra verisiyle silmek için kalan bekleme (sn); 0 → silinebilir */
+  purge_wait_seconds: number;
+}
+
 export interface Line {
   id: number;
   area_id: number;
