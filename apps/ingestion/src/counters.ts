@@ -10,8 +10,20 @@
 //                    değilse anomali (ör. PLC programı eski değerle yeniden yüklendi): artış sayılmaz
 //   d > maxDelta   → anomali (ör. sayaç ön ayarı, bozuk okuma): artış sayılmaz
 // Zamanı geride kalan (tekrar/sıra dışı) örnekler yok sayılır.
+//
+// Veri kesintisi: önceki örnekten bu yana gapMs'ten uzun süre geçmişse (edge/HUBBOX bağlantısı yoktu), artış
+// kesinti boyunca üretilmiştir ama hangi dakikada üretildiği bilinmez. Bu artış ayrı türde ("total_gap" /
+// "scrap_gap") yazılır: üretim toplamlarına girer, OEE'ye girmez (kesintiden sonraki tek dakikaya yığılıp
+// performansı şişirmesin).
 
 export type CounterRole = "total_count" | "scrap_count";
+/** Dakikalık artış türü: normal artış ya da veri kesintisinden sonraki zamanı bilinmeyen artış. */
+export type DeltaRole = CounterRole | "total_gap" | "scrap_gap";
+
+const GAP_ROLE: Record<CounterRole, DeltaRole> = { total_count: "total_gap", scrap_count: "scrap_gap" };
+
+/** Bu süreden uzun okuma boşluğundan sonraki artış zamanı bilinmeyen üretimdir (varsayılan). */
+export const DEFAULT_GAP_MS = 5 * 60_000;
 
 export interface CounterState {
   value: number;
@@ -33,12 +45,14 @@ export const WRAP_MAX_GAP = 1_000;
 export interface Observation {
   delta: number;
   event?: CounterEvent;
+  /** Artış veri kesintisinden sonra geldi: kesinti süresi (sn); artış ayrı türde yazıldı */
+  gapSeconds?: number;
 }
 
 export interface BucketDelta {
   machineId: number;
   bucket: Date;
-  role: CounterRole;
+  role: DeltaRole;
   delta: number;
 }
 
@@ -63,6 +77,7 @@ export class CounterTracker {
   constructor(
     private readonly maxDelta: number,
     initial: Iterable<StateRow> = [],
+    private readonly gapMs: number = DEFAULT_GAP_MS,
   ) {
     for (const row of initial) {
       this.last.set(key(row.machineId, row.role), { ...row });
@@ -94,11 +109,15 @@ export class CounterTracker {
     }
 
     if (result.delta > 0) {
+      const elapsed = ts.getTime() - prev.ts.getTime();
+      const gap = elapsed > this.gapMs;
+      if (gap) result.gapSeconds = Math.round(elapsed / 1000);
+      const deltaRole = gap ? GAP_ROLE[role] : role;
       const bucket = minuteBucket(ts);
-      const bk = `${machineId}|${bucket.getTime()}|${role}`;
+      const bk = `${machineId}|${bucket.getTime()}|${deltaRole}`;
       const existing = this.buckets.get(bk);
       if (existing) existing.delta += result.delta;
-      else this.buckets.set(bk, { machineId, bucket, role, delta: result.delta });
+      else this.buckets.set(bk, { machineId, bucket, role: deltaRole, delta: result.delta });
     }
     return result;
   }

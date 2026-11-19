@@ -266,17 +266,23 @@ def production(ctx: Ctx = Depends(_ctx), group_by: GroupBy = "hour", format: Lit
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
     rows = []
     for p in plist:
-        total = scrap = 0
+        total = scrap = gap = 0
         for m in ctx.machines:
             d = data[m.id]
+            # Veri kesintisi sonrası (zamanı bilinmeyen) üretim de sayılır: bağlantının geldiği dakikanın döneminde
+            gap += sum(c for _, c in d.events_in("gap_total", p.start, p.end))
             total += sum(c for _, c in d.events_in("total", p.start, p.end))
             scrap += sum(q for _, q in d.events_in("scrap" if d.scrap_source == "plc" else "manual", p.start, p.end))
+            if d.scrap_source == "plc":
+                scrap += sum(q for _, q in d.events_in("gap_scrap", p.start, p.end))
+        total += gap
         scrap = min(scrap, total)
-        rows.append({"label": p.label, "from": iso(p.start), "to": iso(p.end), "total_count": total, "scrap_count": scrap, "good_count": total - scrap})
+        rows.append({"label": p.label, "from": iso(p.start), "to": iso(p.end), "total_count": total, "scrap_count": scrap,
+                     "good_count": total - scrap, "gap_count": gap})
     if format == "csv":
         return _csv(rows, "uretim.csv")
     return {"window": ctx.window_dict(), "series": rows,
-            "totals": {k: sum(r[k] for r in rows) for k in ("total_count", "scrap_count", "good_count")}}
+            "totals": {k: sum(r[k] for r in rows) for k in ("total_count", "scrap_count", "good_count", "gap_count")}}
 
 
 # --- Telemetri -------------------------------------------------------------------------------

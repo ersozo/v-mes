@@ -146,6 +146,8 @@ export interface OeeMetrics {
   scrap_count: number;
   off_plan_count: number;
   unattributed_count: number;
+  /** Veri kesintisinde üretilen, zamanı bilinmeyen adet (OEE dışı; üretim toplamlarında var) */
+  gap_count: number;
   losses: Losses;
   machine_count: number;
   warnings: string[];
@@ -234,8 +236,9 @@ export interface TimelineResponse {
 
 export interface ProductionResponse {
   window: Window;
-  series: { label: string; from: string; to: string; total_count: number; scrap_count: number; good_count: number }[];
-  totals: { total_count: number; scrap_count: number; good_count: number };
+  /** gap_count: toplamın içindeki, veri kesintisinden sonra gelen (zamanı bilinmeyen) adet */
+  series: { label: string; from: string; to: string; total_count: number; scrap_count: number; good_count: number; gap_count: number }[];
+  totals: { total_count: number; scrap_count: number; good_count: number; gap_count: number };
 }
 
 export interface TelemetryResponse {

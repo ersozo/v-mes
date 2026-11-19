@@ -158,7 +158,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 | Tablo | Açıklama |
 |---|---|
 | `machine_telemetry` | Ham veri, **long format**: `machine_id int`, `tag_name varchar(64)`, `ts datetime2(3)`, `value float`. `CLUSTERED COLUMNSTORE INDEX`, aylık partition. |
-| `counter_deltas_1m` | Dakikalık sayaç artışları: `machine_id`, `bucket_ts`, `role`, `delta`. Ingestion tarafından yazılır; OEE sorguları buradan beslenir. Rowstore, `(machine_id, bucket_ts)` clustered. |
+| `counter_deltas_1m` | Dakikalık sayaç artışları: `machine_id`, `bucket_ts`, `role` (`total_count`, `scrap_count`; veri kesintisi sonrası zamanı bilinmeyen artış `total_gap`, `scrap_gap`), `delta`. Ingestion tarafından yazılır; OEE sorguları buradan beslenir. Rowstore, `(machine_id, bucket_ts)` clustered. |
 | `counter_state` | Makine × sayaç rolü için son değer. Ingestion yeniden başladığında fark hesabına buradan devam eder. |
 | `ingest_dead_letters` | Doğrulamadan geçemeyen mesajlar (topic, payload, hata, ts). 7 gün saklanır. |
 
@@ -175,6 +175,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
    - `d ≥ 0` → artış olarak eklenir.
    - `d < 0` → **sayaç sıfırlanması/taşması** kabul edilir; artış = `yeni` (sıfırdan yeniden saydığı varsayılır) ve olay loglanır.
    - Farklar dakikalık kovalara toplanıp `counter_deltas_1m` tablosuna upsert edilir.
+   - Önceki okumadan bu yana `COUNTER_GAP_SECONDS`'tan uzun süre geçmişse (edge bağlantısı yoktu) artış `*_gap` türüyle yazılır (bkz. §9).
    - Böylece raporlarda `SUM(ham sayaç)` veya `max − min` hiçbir zaman kullanılmaz; sıfırlanmalar ve pencere sınırları doğru ele alınır.
 4. **Durum makinesi:** Makine bazında `running` / `stopped` / `offline` hesaplanır.
    - `state_source = 'tag'`: `running` tag'i (0 dışı = çalışıyor). Yoksa `state_code` (yalnızca `1` = çalışıyor; `0` beklemede, diğer kodlar arıza/duruş nedeni). İkisi birden varsa `running` önceliklidir.
@@ -262,6 +263,7 @@ OEE               = A × P × Q
 - **Hat vardiya planı** (`line_plans`): planlama birimi hattır (tekil makine tek makineli hattır); makineler hattının planını kullanır. Bir vardiya örneği, **başladığı yerel günü** kapsayan plan kaydının düzeninde varsa planlıdır; o günü kapsayan kayıt yoksa fabrikanın bütün vardiyaları planlıdır. Hattın vardiyası olmayan zamandaki duruş kayıp sayılmaz, Pareto'ya girmez (`excluded_*` olarak bildirilir) ve operatörden neden beklenmez (`off_plan`).
 - **Geçmiş korunur:** her gün için o gün geçerli vardiya sürümü (`shift_versions.valid_from`) ve plan kaydı kullanılır. Varsayılan düzen, bitiş tarihi olmayan plan kaydıdır (değiştirmek de tarihlidir). Başlamış bir planda kullanılan düzenin vardiyaları değiştirilemez (409; yeni düzen oluşturulur). Geçmiş tarihli plan/sürüm değişikliği mümkündür, arayüz uyarır.
 - **Fabrikalar:** her hat yalnızca kendi fabrikasının vardiyalarını kullanır. Birden çok fabrikayı kapsayan raporda "Bu vardiya" ön ayarı ve vardiya gruplaması fabrika seçimi ister (422); canlı özet her fabrikayı kendi mevcut vardiyasıyla hesaplar.
+- **Veri kesintisinden sonraki sayaç artışı** (edge bağlantısı yokken PLC saymaya devam eder): önceki okumadan bu yana `COUNTER_GAP_SECONDS`'tan (varsayılan 300) uzun süre geçmişse ingestion artışı `total_gap` / `scrap_gap` türüyle yazar. Hangi dakikada üretildiği bilinmediği için OEE'ye girmez (yoksa bütün kesinti üretimi bağlantının geldiği dakikaya yığılıp performansı şişirir); `gap_count` ve uyarı olarak raporlanır. Üretim raporu ve iş emri ilerlemesi bu adetleri sayar.
 - **Verisiz süre** (vardiya içinde hiç durum aralığı olmayan zaman; ör. ingestion veya edge kapalıyken) makineye ne kayıp ne kazanç yazılır: planlı süreden düşülür, `no_data_seconds` olarak raporlanır ve uyarı üretilir.
 - **Adetler** yalnızca `counter_deltas_1m` toplamından gelir (bkz. §6.3). Dakika kovası, başlangıcı planlı sürede ise OEE'ye dahildir; planlı süre dışındaki üretim `off_plan_count` olarak ayrıca raporlanır. Hurda: `scrap_source = 'plc'` ise sayaç farkı, `manual` ise `manual_scrap_entries` toplamı (toplam adetle sınırlı).
 - **İdeal çevrim süresi**, ilgili dakikada makinede çalışan iş emrinin (`production_order_runs`) ürününe göre `product_machine_rates` tablosundan alınır. İş emri olmadan veya çevrim süresi tanımsız üretilen adetler (`unattributed_count`) performansa girmez; üretildikleri "hızı bilinmeyen" dilimin (iş emri/çevrim süresi olmayan kesintisiz planlı süre) çalışma süresi de paydan düşülür (`unattributed_run_seconds`) ve uyarı üretilir. Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez. Hızı bilinmeyen ama üretimsiz dilim paydada kalır (hız kaybıdır). Bütün çalışma süresi hızı bilinmeyen dilimdeyse Performance ve OEE `null` döner (sessizce 0 veya 1 yazılmaz). Kalite bütün adetlerle hesaplanır.

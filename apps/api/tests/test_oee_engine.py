@@ -69,6 +69,15 @@ def test_full_day_hand_calculated():
                            "quality_seconds": 900, "fully_productive_seconds": 17100}
 
 
+def test_gap_production_is_reported_not_counted_in_oee():
+    # Bağlantı kesintisinden sonra 840 adet tek dakikaya geldi (zamanı bilinmiyor): OEE aynı kalmalı
+    base = run(machine())
+    r = run(machine(gap_total_buckets={utc(9, 40): 840}, gap_scrap_buckets={utc(9, 40): 12}))
+    assert (r.total_count, r.scrap_count, r.gap_count) == (600, 30, 840)
+    assert (r.performance, r.oee) == (base.performance, base.oee)
+    assert any("840 adet" in w for w in r.as_dict()["warnings"]) and r.as_dict()["gap_count"] == 840
+
+
 def test_no_data_is_excluded_not_penalized():
     r = run(machine(state_intervals=[(utc(5), utc(12))]))        # 12:00–13:00 veri yok
     assert r.no_data_seconds == 3600

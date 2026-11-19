@@ -48,11 +48,12 @@ LEFT JOIN dbo.users u ON u.id = o.created_by
 LEFT JOIN dbo.product_machine_rates r ON r.product_id = o.product_id AND r.machine_id = o.machine_id
 """
 
-# İş emrinin çalıştığı aralıklardaki adetler (dakika kovası başlangıcı aralık içindeyse sayılır)
+# İş emrinin çalıştığı aralıklardaki adetler (dakika kovası başlangıcı aralık içindeyse sayılır; veri kesintisi
+# sonrası zamanı bilinmeyen artış da dahil — ilerleme gerçek üretimi göstermeli)
 _PRODUCED = """
 SELECT r.production_order_id AS id,
-       SUM(CASE WHEN d.role = 'total_count' THEN d.delta ELSE 0 END) AS total,
-       SUM(CASE WHEN d.role = 'scrap_count' THEN d.delta ELSE 0 END) AS plc_scrap
+       SUM(CASE WHEN d.role IN ('total_count', 'total_gap') THEN d.delta ELSE 0 END) AS total,
+       SUM(CASE WHEN d.role IN ('scrap_count', 'scrap_gap') THEN d.delta ELSE 0 END) AS plc_scrap
 FROM dbo.production_order_runs r
 JOIN dbo.counter_deltas_1m d ON d.machine_id = r.machine_id AND d.bucket_ts >= r.start_ts
      AND d.bucket_ts < ISNULL(r.end_ts, SYSUTCDATETIME())

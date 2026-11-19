@@ -145,6 +145,23 @@ def test_line_plan(client, admin, users, scenario, isolated_shift):
     assert (s["planned_seconds"], s["no_data_seconds"]) == (420 * 60, 3600)
 
 
+def test_gap_production_counts_in_totals_not_in_oee(client, users, scenario, db):
+    q = f"scope=machine&id={scenario['id']}&{WINDOW}"
+    before = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
+    with db.cursor() as cur:   # bağlantı kesintisinden sonra 840 adet tek dakikada geldi (ingestion "total_gap" yazar)
+        cur.execute("INSERT INTO dbo.counter_deltas_1m (machine_id, bucket_ts, role, delta) VALUES (%s, %s, 'total_gap', 840)", (scenario["id"], utc(9, 40)))
+        cur.execute("SELECT production_order_id AS id FROM dbo.production_order_runs WHERE machine_id = %s", (scenario["id"],))
+        oid = cur.fetchone()["id"]
+    db.commit()
+    s = client.get(f"/api/oee?{q}", headers=users["viewer"]).json()["summary"]
+    assert (s["oee"], s["performance"], s["total_count"]) == (before["oee"], before["performance"], before["total_count"])
+    assert s["gap_count"] == 840 and any("840 adet" in w for w in s["warnings"])
+    p = client.get(f"/api/reports/production?{q}&group_by=day", headers=users["viewer"]).json()
+    assert p["totals"]["total_count"] == 650 + 840 and p["totals"]["gap_count"] == 840
+    # İş emri 05:00–13:00 çalıştı: yemek molasındaki 50 adet de ilerlemeye girer
+    assert client.get(f"/api/production-orders/{oid}", headers=users["viewer"]).json()["produced_qty"] == 650 + 840
+
+
 def test_downtime_pareto_reports_out_of_shift(client, users, scenario, db):
     with db.cursor() as cur:   # vardiya 05:00–13:00 UTC; 13:50–14:00 tamamen, 12:50–13:10 yarısı dışarıda
         cur.execute("INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts) VALUES (%s, %s, %s), (%s, %s, %s)",
@@ -163,7 +180,7 @@ def test_state_timeline_production_and_telemetry(client, users, scenario):
     assert t["shifts"][0]["planned_stops"] == [{"name": "Yemek", "from": "2026-10-12T09:00:00Z", "to": "2026-10-12T09:30:00Z"}]
 
     p = client.get(f"/api/reports/production?scope=machine&id={scenario['id']}&{WINDOW}&group_by=day", headers=users["viewer"]).json()
-    assert p["totals"] == {"total_count": 650, "scrap_count": 30, "good_count": 620}   # planlı süre filtresi yok
+    assert p["totals"] == {"total_count": 650, "scrap_count": 30, "good_count": 620, "gap_count": 0}   # planlı süre filtresi yok
 
     tel = client.get(f"/api/telemetry?machine_id={scenario['id']}&tags=temp&from=2026-10-12T05:00:00Z&to=2026-10-12T06:00:00Z&max_points=12",
                      headers=users["viewer"]).json()

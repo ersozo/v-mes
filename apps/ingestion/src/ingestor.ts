@@ -17,6 +17,16 @@ import type { MachineRecord, Store, TelemetryRow } from "./store.js";
 const COUNTER_ROLES: ReadonlySet<string> = new Set(["total_count", "scrap_count"]);
 /** Edge saati sunucudan bu kadar saparsa uyarı verilir (zaman damgaları edge'de atanır). */
 const CLOCK_SKEW_WARN_MS = 30_000;
+const CLOCK_JUMP_MS = 60_000;
+
+/**
+ * Edge saat kaymasının yumuşatılmış tahmini. Saat bir anda büyük sıçradıysa (ör. HUBBOX 2017'den NTP ile düzeldi)
+ * yumuşatma yerine yeni değer alınır; yoksa yıllık sapma ortalamadan ancak dakikalar içinde erir ve uyarı sürer.
+ */
+export function nextClockSkew(prev: number | undefined, sampleMs: number): number {
+  if (prev === undefined || Math.abs(sampleMs - prev) > CLOCK_JUMP_MS) return sampleMs;
+  return prev * 0.8 + sampleMs * 0.2;
+}
 
 export interface IngestStats {
   received: number;
@@ -55,7 +65,7 @@ export class Ingestor {
 
   static async create(cfg: Config, store: Store, log: Logger, now = Date.now()): Promise<Ingestor> {
     const settings = await store.loadSettings();
-    const counters = new CounterTracker(cfg.COUNTER_MAX_DELTA, await store.loadCounterState());
+    const counters = new CounterTracker(cfg.COUNTER_MAX_DELTA, await store.loadCounterState(), cfg.COUNTER_GAP_SECONDS * 1000);
     const engine = new StateEngine(
       { minDowntimeMs: settings.minDowntimeSeconds * 1000, edgeTimeoutMs: settings.edgeHeartbeatTimeoutSeconds * 1000 },
       now,
@@ -143,6 +153,10 @@ export class Ingestor {
         const obs = this.counters.observe(machine.id, role as CounterRole, value, ts, machine.counterModulus.get(name));
         if (obs?.event === "wrap") this.log.info({ machine: machine.code, tag: name, value, delta: obs.delta }, "sayaç taştı (normal)");
         else if (obs?.event) this.log.warn({ machine: machine.code, tag: name, value, event: obs.event }, "sayaç olayı");
+        if (obs?.gapSeconds) {
+          this.log.warn({ machine: machine.code, tag: name, delta: obs.delta, gapSeconds: obs.gapSeconds },
+            "veri kesintisinden sonra sayaç artışı: zamanı bilinmeyen üretim olarak yazıldı (OEE'ye girmez)");
+        }
         if (role === "total_count" && obs && obs.delta > 0) countIncreased = true;
       } else if (role === "running") {
         running = value !== 0;
@@ -167,7 +181,7 @@ export class Ingestor {
    */
   private trackClock(edgeId: string, sampleMs: number): void {
     const prev = this.clockSkew.get(edgeId);
-    const skew = prev === undefined ? sampleMs : prev * 0.8 + sampleMs * 0.2;
+    const skew = nextClockSkew(prev, sampleMs);
     this.clockSkew.set(edgeId, skew);
     const wasBad = prev !== undefined && Math.abs(prev) > CLOCK_SKEW_WARN_MS;
     const isBad = Math.abs(skew) > CLOCK_SKEW_WARN_MS;

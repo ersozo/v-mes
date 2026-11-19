@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CounterTracker, minuteBucket } from "../src/counters.js";
+import { nextClockSkew } from "../src/ingestor.js";
 
 const t = (s: number) => new Date(Date.UTC(2026, 9, 19, 8, 0, 0) + s * 1000);
 
@@ -96,5 +97,36 @@ describe("CounterTracker", () => {
     c.restore(drained.deltas, drained.states);
     c.observe(1, "total_count", 508, t(20));
     expect(c.drain().deltas[0]!.delta).toBe(8);
+  });
+
+  it("veri kesintisinden sonraki artış zamanı bilinmeyen üretim olarak ayrı yazılır", () => {
+    // HUBBOX bağlantısı 3 saat yok; PLC saymaya devam etti: 840 adet tek dakikaya yığılıp OEE'yi şişirmesin
+    const c = new CounterTracker(10_000, [], 5 * 60_000);
+    c.observe(1, "total_count", 1000, t(0));
+    expect(c.observe(1, "total_count", 1004, t(60))).toEqual({ delta: 4 });
+    expect(c.observe(1, "total_count", 1844, t(60 + 3 * 3600))).toEqual({ delta: 840, gapSeconds: 3 * 3600 });
+    expect(c.observe(1, "total_count", 1848, t(120 + 3 * 3600))).toEqual({ delta: 4 });
+    // Kesinti sonrası PLC de yeniden başladıysa (sayaç sıfırlandı) artış yine ayrı yazılır
+    c.observe(1, "scrap_count", 50, t(0));
+    expect(c.observe(1, "scrap_count", 3, t(4000))).toEqual({ delta: 3, event: "reset", gapSeconds: 4000 });
+    const { deltas } = c.drain();
+    const byRole = (role: string) => deltas.filter((d) => d.role === role).reduce((s, d) => s + d.delta, 0);
+    expect([byRole("total_count"), byRole("total_gap"), byRole("scrap_gap"), byRole("scrap_count")]).toEqual([8, 840, 3, 0]);
+  });
+
+  it("kesinti eşiğinden kısa boşluk normal artıştır", () => {
+    const c = new CounterTracker(10_000, [], 5 * 60_000);
+    c.observe(1, "total_count", 10, t(0));
+    expect(c.observe(1, "total_count", 30, t(299))).toEqual({ delta: 20 });
+  });
+});
+
+describe("nextClockSkew", () => {
+  it("küçük değişimleri yumuşatır, büyük sıçramada yeni değeri alır", () => {
+    expect(nextClockSkew(undefined, 500)).toBe(500);
+    expect(nextClockSkew(1000, 2000)).toBe(1200);
+    // 2017 saatinden NTP ile düzelme: ilk doğru sinyalde uyarı kalkar
+    const years = 293_211_976_000;
+    expect(nextClockSkew(years, 120)).toBe(120);
   });
 });

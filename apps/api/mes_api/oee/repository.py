@@ -153,7 +153,9 @@ def load_machine_data(conn: pymssql.Connection, machines: list[MachineInfo], sta
     for r in fetch_all(conn, f"""
             SELECT machine_id, bucket_ts, role, delta FROM dbo.counter_deltas_1m
             WHERE machine_id IN ({ids}) AND bucket_ts >= %(start)s AND bucket_ts < %(end)s""", rng):
-        target = data[r["machine_id"]].total_buckets if r["role"] == "total_count" else data[r["machine_id"]].scrap_buckets
+        d = data[r["machine_id"]]
+        target = {"total_count": d.total_buckets, "scrap_count": d.scrap_buckets,
+                  "total_gap": d.gap_total_buckets, "scrap_gap": d.gap_scrap_buckets}[r["role"]]
         target[r["bucket_ts"]] = int(r["delta"])
 
     for r in fetch_all(conn, f"""

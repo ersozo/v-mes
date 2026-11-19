@@ -18,6 +18,9 @@ Tanımlar (bir makine, bir zaman penceresi için):
   üretildikleri "hızı bilinmeyen" dilimin çalışma süresi de P'nin paydasından düşülür
   (``unattributed_run_seconds``). Böylece iş emrinin geç başlatılması bütün vardiyanın P'sini silmez.
   Hızı bilinmeyen ama üretim olmayan dilim paydada kalır: ne üretilirse üretilsin hız kaybıdır.
+- Veri kesintisinden sonra gelen sayaç artışı (``gap_*_buckets``; ingestion "total_gap"/"scrap_gap" yazar)
+  kesinti boyunca üretilmiştir ama zamanı bilinmez: OEE'ye girmez, ``gap_count`` olarak raporlanır.
+  (Aksi hâlde bütün kesinti üretimi bağlantının geldiği dakikaya yığılır ve P'yi şişirir.)
 - Toplama (hat/alan/fabrika veya çok dönemli özet) süre ve adetlerin toplanmasıyla yapılır,
   oranların ortalaması alınmaz.
 """
@@ -62,13 +65,16 @@ class MachineData:
     manual_scrap: list[tuple[datetime, int]]
     order_runs: list[OrderRun]
     ideal_cycle_by_product: dict[int, float]            # bu makine için
+    gap_total_buckets: dict[datetime, int] = field(default_factory=dict)   # veri kesintisi sonrası, zamanı bilinmeyen
+    gap_scrap_buckets: dict[datetime, int] = field(default_factory=dict)
     _index: dict = field(default_factory=dict, repr=False, compare=False)
 
     def events_in(self, name: str, start: datetime, end: datetime) -> list[tuple[datetime, int]]:
         """[start, end) aralığındaki (zaman, adet) olayları — sıralı indeks üzerinden ikili arama."""
         idx = self._index.get(name)
         if idx is None:
-            source = {"total": self.total_buckets.items(), "scrap": self.scrap_buckets.items(), "manual": self.manual_scrap}[name]
+            source = {"total": self.total_buckets.items(), "scrap": self.scrap_buckets.items(), "manual": self.manual_scrap,
+                      "gap_total": self.gap_total_buckets.items(), "gap_scrap": self.gap_scrap_buckets.items()}[name]
             events = sorted(source)
             idx = self._index[name] = ([t for t, _ in events], events)
         keys, events = idx
@@ -90,6 +96,7 @@ class OeeResult:
     off_plan_count: int = 0
     unattributed_count: int = 0                         # iş emri/çevrim süresi olmayan adet
     unattributed_run_seconds: float = 0.0               # bu adetlerin üretildiği dilimlerin çalışma süresi
+    gap_count: int = 0                                  # veri kesintisinde üretilen (zamanı bilinmeyen) adet; OEE dışı
     ideal_output_seconds: float = 0.0                   # Σ ideal × toplam adet (atanabilenler)
     ideal_good_seconds: float = 0.0                     # Σ ideal × iyi adet
     machine_count: int = 1
@@ -141,6 +148,8 @@ class OeeResult:
                 warnings.append(f"{prefix}; performans bu {duration_text(self.unattributed_run_seconds)} hariç hesaplandı")
             else:
                 warnings.append(f"{prefix}; bu adetler performansa katılmadı")
+        if self.gap_count:
+            warnings.append(f"Veri kesintisi sırasında üretilen {self.gap_count} adet (hangi dakikada üretildiği bilinmiyor) OEE'ye katılmadı")
         if self.performance is not None and self.performance > 1.0:
             warnings.append("Performans %100'ün üzerinde: ideal çevrim süresi gerçekten kısa olabilir")
         if self.no_data_seconds > 0:
@@ -166,6 +175,7 @@ class OeeResult:
             "scrap_count": self.scrap_count,
             "off_plan_count": self.off_plan_count,
             "unattributed_count": self.unattributed_count,
+            "gap_count": self.gap_count,
             # Kayıplar (saniye): planlı → çalışma → (− hızı bilinmeyen) → net (ideal × toplam) → tam verimli (ideal × iyi)
             "losses": {
                 "availability_seconds": round(self.planned_seconds - self.run_seconds),
@@ -259,6 +269,9 @@ def compute(
             unattributed_at.append(bucket)
         else:
             r.ideal_output_seconds += ideal * count
+
+    # Veri kesintisinden sonraki zamanı bilinmeyen üretim yalnızca raporlanır
+    r.gap_count = sum(count for _, count in data.events_in("gap_total", start, end))
 
     scrap_ideal_seconds = 0.0
     for ts, qty in data.events_in("scrap" if data.scrap_source == "plc" else "manual", start, end):
