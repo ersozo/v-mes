@@ -346,9 +346,7 @@ Aşama 8 (fabrika seviyesi ve vardiya planlaması, migration `V006`) eski vardiy
 cd /opt/v-mes
 git pull
 sudo ./scripts/backup.sh                      # eski deneme verisinin son yedeği (backups/)
-mes stop api ingestion                        # veritabanı bağlantılarını kapat
-mes exec -T mssql sh -c '/opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" \
-  -Q "ALTER DATABASE MES_DB SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE MES_DB"'
+./scripts/reset-database.sh                   # api/ingestion'ı durdurur, MES_DB'yi siler (adını yazarak onaylanır)
 mes run --rm db-migrate                       # veritabanını ve bütün migration'ları baştan kurar
 mes up -d --build                             # ilk admin .env'deki ADMIN_USERNAME / ADMIN_PASSWORD ile oluşur
 ```
