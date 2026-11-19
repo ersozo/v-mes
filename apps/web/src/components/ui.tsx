@@ -187,6 +187,10 @@ export function Empty({ title, children, icon }: { title: string; children?: Rea
 
 export function Dialog({ open, onClose, title, children, footer, wide, size }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; size?: "xl" }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // Yalnızca arka planda basılıp arka planda bırakılan tıklama kapatır. Tarayıcı, içeride basılıp dışarıda
+  // bırakılan tıklamayı (ör. alandaki metni seçerken fare dışarı taştığında) ortak üst öğeye, yani <dialog>'a
+  // yazar; bu yüzden yalnızca e.target'a bakmak formu istemeden kapatıyordu.
+  const pressedOnBackdrop = useRef(false);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -197,7 +201,11 @@ export function Dialog({ open, onClose, title, children, footer, wide, size }: {
     <dialog
       ref={ref}
       onClose={onClose}
-      onClick={(e) => e.target === ref.current && onClose()}
+      onMouseDown={(e) => (pressedOnBackdrop.current = e.target === ref.current)}
+      onClick={(e) => {
+        if (e.target === ref.current && pressedOnBackdrop.current) onClose();
+        pressedOnBackdrop.current = false;
+      }}
       className={cn(
         "m-auto max-h-[90vh] w-[calc(100%-2rem)] rounded-xl border border-line bg-surface p-0 text-ink backdrop:bg-black/40",
         size === "xl" ? "max-w-7xl" : wide ? "max-w-4xl" : "max-w-lg",

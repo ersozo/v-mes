@@ -267,6 +267,8 @@ FLOW_MQTT_CA_FILE=/data/certs/ca.crt     # HUBBOX ÜZERİNDEKİ yol
 mes up -d api            # yeni ayarlarla API'yi yeniden oluştur
 ```
 
+> **Not:** `EDGE_NODERED_USER` / `EDGE_NODERED_PASSWORD` API konteynerine `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD` adıyla geçer. Kontrol için `mes exec api printenv NODERED_ADMIN_USER` (`EDGE_NODERED_USER` konteynerde boş görünür; bu normaldir). Edge adresi HUBBOX'ta **https://** ile girilmelidir: `http://` ile Node-RED bağlantıyı yanıt vermeden kapatır ("Server disconnected without sending a response").
+
 ### 6.2 HUBBOX'ı ekleyin
 
 Arayüzde **Edge cihazları → Edge ekle**: kod (ör. `hubbox-mekanik`), ad, Node-RED adresi (`https://10.146.168.19:1880`; HUBBOX'ta Node-RED HTTPS ile çalışır, panel ise 443'tedir). Ardından **Kontrol**: tüm maddeler ✓ olmalı ve son satır "Akışlar MQTT'ye `<FLOW_MQTT_HOST>:8883` adresinden bağlanacak (mod: inline, TLS: açık)" olmalı.

@@ -129,6 +129,20 @@ describe("durum makinesi — yeniden başlatma ve edge", () => {
     expect(states(feed(e, 1, 0, 30, () => ({ running: true, countIncreased: false })))).toEqual([]);
   });
 
+  it("hiçbir makinenin kullanmadığı edge'in sinyali kesilince unutulur, uyarı kalmaz", () => {
+    // Sahada yaşandı: edge kodu hubbox-mekanik → hubbox-beretta; eski akışın son sinyalleri kalıcı uyarı bırakıyordu
+    const e = engine(tagMachine);
+    e.onHeartbeat("eski-edge", T0);
+    expect(e.edgeStatus()).toContainEqual({ edgeId: "eski-edge", online: true });
+    const ev = e.tick(T0 + 41_000).filter((x) => x.type === "edge");
+    expect(ev).toContainEqual(expect.objectContaining({ edgeId: "eski-edge", online: false, removed: true }));
+    expect(e.edgeStatus().map((x) => x.edgeId)).not.toContain("eski-edge");
+    expect(e.tick(T0 + 80_000).filter((x) => x.type === "edge" && x.edgeId === "eski-edge")).toEqual([]);
+    // Kullanılan edge ise "erişilemiyor" olarak kalır
+    expect(ev).toContainEqual(expect.objectContaining({ edgeId: "edge-01", online: false }));
+    expect(ev.find((x) => x.type === "edge" && x.edgeId === "edge-01")).not.toHaveProperty("removed", true);
+  });
+
   it("edge heartbeat kesilince ve gelince olay üretir", () => {
     const e = engine(tagMachine);
     expect(e.onHeartbeat("edge-01", T0)).toMatchObject([{ type: "edge", online: true }]);

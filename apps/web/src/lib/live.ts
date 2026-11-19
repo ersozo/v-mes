@@ -101,7 +101,15 @@ function connect(token: string): void {
     patchMachine(e.machine_id, e.code, { downtime_start: null });
     set((s) => ({ ...s, downtimeVersion: s.downtimeVersion + 1 }));
   });
-  socket.on("edge", (e: { edge_id: string; online: boolean }) => set((s) => ({ ...s, edges: { ...s.edges, [e.edge_id]: e.online } })));
+  socket.on("edge", (e: { edge_id: string; online: boolean; removed?: boolean }) =>
+    set((s) => {
+      if (!e.removed) return { ...s, edges: { ...s.edges, [e.edge_id]: e.online } };
+      // Kullanılmayan edge unutuldu (ör. kodu değişen eski HUBBOX akışı): uyarıdan çıkar
+      const { [e.edge_id]: _gone, ...edges } = s.edges;
+      const { [e.edge_id]: _skew, ...edgeSkew } = s.edgeSkew;
+      return { ...s, edges, edgeSkew };
+    }),
+  );
   socket.on("edge_clock", (e: { edge_id: string; skew_seconds: number }) => set((s) => ({ ...s, edgeSkew: { ...s.edgeSkew, [e.edge_id]: e.skew_seconds } })));
 }
 

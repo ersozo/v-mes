@@ -187,3 +187,20 @@ def test_delete_with_orders_and_admin_purge(client, admin, users, line, db):
     with db.cursor() as cur:
         cur.execute("SELECT COUNT(*) AS n FROM dbo.production_orders WHERE id = %s", (oid,))
         assert cur.fetchone()["n"] == 0
+
+
+def test_switch_to_tag_state_with_new_running_tag_in_one_save(client, admin, line):
+    # Sahada yaşandı: makine önce sayaç kaynağıyla (running tag'i olmadan) kaydedildi; sonra aynı formda durum kaynağı
+    # "tag" yapılıp running tag'i eklendi. Ayrı ayrı kaydedilince makine ayarı ESKİ tag listesine göre reddediliyordu.
+    m = make_machine(client, admin, line, state_source="counter", plc={"host": "192.168.10.21", "tags": TAGS[:1]}).json()
+    edge_id = m["plc"]["edge_id"]
+    r = client.patch(f"/api/machines/{m['id']}", headers=admin, json={"state_source": "tag"})
+    assert r.status_code == 422                                           # kayıtlı listede running yok
+    r = client.patch(f"/api/machines/{m['id']}", headers=admin,
+                     json={"state_source": "tag", "plc": {"host": "192.168.10.21", "edge_id": edge_id, "tags": TAGS}})
+    assert r.status_code == 200, r.text
+    assert r.json()["state_source"] == "tag" and r.json()["plc"]["tags"][1]["role"] == "running"
+    # Tersi: running tag'ini kaldırırken kaynak sayaca çevriliyor
+    r = client.patch(f"/api/machines/{m['id']}", headers=admin,
+                     json={"state_source": "counter", "plc": {"host": "192.168.10.21", "edge_id": edge_id, "tags": TAGS[:1]}})
+    assert r.status_code == 200 and r.json()["state_source"] == "counter" and len(r.json()["plc"]["tags"]) == 1

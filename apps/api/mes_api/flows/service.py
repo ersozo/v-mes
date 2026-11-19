@@ -64,7 +64,9 @@ def check_edge(edge: EdgeRow, mqtt: MqttOptions | None = None) -> dict:
             managed = sum(1 for t in info["tabs"] if t["managed"])
             add("ok", f"{len(tabs)} sekme ({managed} tanesi MES tarafından yönetiliyor; diğerlerine dokunulmaz)")
     except Exception as exc:   # bağlantı/kimlik hataları
-        add("error", f"Node-RED'e ulaşılamadı: {exc}")
+        # HTTPS dinleyen Node-RED'e http:// ile gidilince sunucu yanıt vermeden bağlantıyı kapatır (sahada yaşandı)
+        hint = " — adres http:// ile başlıyor; HUBBOX Node-RED'i HTTPS kullanıyorsa https:// yazın" if edge.nodered_url.startswith("http://") else ""
+        add("error", f"Node-RED'e ulaşılamadı: {exc}{hint}")
     try:
         opts = mqtt or flow_mqtt_options()
         target = f"{opts.host}:{opts.port}" if opts.mode == "inline" else f"${{MQTT_HOST}}:{opts.port}"

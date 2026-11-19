@@ -215,8 +215,13 @@ export class Ingestor {
   private handleEvents(events: EngineEvent[]): void {
     for (const ev of events) {
       if (ev.type === "edge") {
-        this.log.info({ edge: ev.edgeId, online: ev.online }, "edge durumu");
-        this.realtime?.emit("edge", null, { edge_id: ev.edgeId, online: ev.online, at: ev.at.toISOString() });
+        if (ev.removed) {
+          this.clockSkew.delete(ev.edgeId);
+          this.log.info({ edge: ev.edgeId }, "kullanılmayan edge'in sinyali kesildi; izlemeden çıkarıldı");
+        } else {
+          this.log.info({ edge: ev.edgeId, online: ev.online }, "edge durumu");
+        }
+        this.realtime?.emit("edge", null, { edge_id: ev.edgeId, online: ev.online, removed: !!ev.removed, at: ev.at.toISOString() });
         continue;
       }
       const machine = this.machinesById.get(ev.machineId);

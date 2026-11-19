@@ -226,6 +226,28 @@ test.describe("vardiya planı", () => {
   });
 });
 
+test.describe("formlar", () => {
+  test("içeride basılıp dışarıda bırakılan fare formu kapatmaz; arka plana tıklamak kapatır", async ({ page }) => {
+    // Sahada yaşandı: alandaki metni seçerken fare form dışına taşınca form (girilenlerle) kapanıyordu
+    await login(page);
+    await page.goto("/definitions?tab=reasons");
+    await page.getByRole("button", { name: "Neden ekle" }).click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+    const name = dialog.getByLabel("Ad");
+    await name.fill("Yarım kalan giriş");
+    const box = (await name.boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(5, 5, { steps: 5 });     // arka plana taşı
+    await page.mouse.up();
+    await expect(dialog).toBeVisible();
+    await expect(name).toHaveValue("Yarım kalan giriş");
+    await page.mouse.click(5, 5);                    // gerçek arka plan tıklaması
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+  });
+});
+
 test.describe("yan panel", () => {
   test("masaüstünde daraltılır, tercih saklanır, menü bağlantıları erişilebilir kalır", async ({ page }) => {
     await login(page);

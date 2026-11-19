@@ -279,7 +279,11 @@ class MachineIn(BaseModel):
 
 
 class MachinePatch(BaseModel):
-    """Makine kodu (UNS kimliği) sonradan değiştirilemez."""
+    """Makine kodu (UNS kimliği) sonradan değiştirilemez.
+
+    plc verilirse makine ayarlarıyla birlikte, tek işlemde kaydedilir ve zorunlu roller yeni tag listesine göre
+    doğrulanır (ör. durum kaynağı "tag"e çevrilirken "running" tag'i aynı kayıtta ekleniyorsa).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -290,6 +294,7 @@ class MachinePatch(BaseModel):
     counter_idle_seconds: int | None = Field(default=None, ge=5, le=3600)
     scrap_source: ScrapSource | None = None
     sort_order: int | None = None
+    plc: PlcConfigIn | None = None
 
 
 class MachineOut(BaseModel):
@@ -406,17 +411,20 @@ def create_machine(body: MachineIn, user: TokenUser = Depends(can_configure), co
 
 
 @router.patch("/machines/{machine_id}", response_model=MachineDetail)
-def update_machine(machine_id: int, body: MachinePatch, _: TokenUser = Depends(can_configure),
+def update_machine(machine_id: int, body: MachinePatch, user: TokenUser = Depends(can_configure),
                    conn: pymssql.Connection = Depends(get_db)) -> dict:
     current = _machine(conn, machine_id)
-    changes = body.model_dump(exclude_unset=True, exclude_none=True)
-    plc = _plc(conn, machine_id)
-    if plc and ("state_source" in changes or "scrap_source" in changes):
-        _require_roles(plc["tags"], changes.get("state_source", current["state_source"]),
+    changes = body.model_dump(exclude_unset=True, exclude_none=True, exclude={"plc"})
+    # Roller, kayıttan SONRAKİ tag listesine ve kaynaklara göre doğrulanır (yeni plc verildiyse o, yoksa kayıtlı olan)
+    tags = body.plc.tags if body.plc else (plc["tags"] if (plc := _plc(conn, machine_id)) else None)
+    if tags is not None and (body.plc or "state_source" in changes or "scrap_source" in changes):
+        _require_roles(tags, changes.get("state_source", current["state_source"]),
                        changes.get("scrap_source", current["scrap_source"]))
     if "line_id" in changes:
         _check_standalone_capacity(conn, changes["line_id"], machine_id)
     crud.update(conn, "machines", machine_id, changes, touch_updated_at=True)
+    if body.plc:
+        _save_plc(conn, machine_id, body.plc, user.id)
     conn.commit()
     return get_machine(machine_id, conn)
 

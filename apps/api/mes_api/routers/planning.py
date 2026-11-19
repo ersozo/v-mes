@@ -71,10 +71,18 @@ class ShiftTimes(BaseModel):
         if self.start_local == self.end_local:
             raise ValueError("vardiya başlangıç ve bitiş saati aynı olamaz")
         length = _minutes_between(self.start_local, self.end_local)
+        spans = []
         for stop in self.planned_stops:
             offset = _minutes_between(self.start_local, stop.start_local)
             if offset + stop.duration_minutes > length:
                 raise ValueError(f'"{stop.name}" planlı duruşu vardiya süresinin dışına taşıyor')
+            spans.append((offset, offset + stop.duration_minutes, stop))
+        # Molalar çakışmamalı (aynı saate girilmiş çay/yemek gibi giriş hataları)
+        spans.sort(key=lambda x: x[0])
+        for (_, end, a), (start, _, b) in zip(spans, spans[1:]):
+            if start < end:
+                raise ValueError(f'"{a.name}" ({a.start_local.strftime("%H:%M")}, {a.duration_minutes} dk) ile '
+                                 f'"{b.name}" ({b.start_local.strftime("%H:%M")}) çakışıyor')
         return self
 
 

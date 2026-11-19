@@ -29,7 +29,8 @@ export type EngineEvent =
   | { type: "state"; machineId: number; from: MachineState | null; to: MachineState; at: Date }
   | { type: "downtime_open"; machineId: number; start: Date }
   | { type: "downtime_close"; machineId: number; start: Date; end: Date }
-  | { type: "edge"; edgeId: string; online: boolean; at: Date };
+  /** removed: hiçbir aktif makinenin kullanmadığı edge'in sinyali kesildi ve unutuldu (ör. kodu değiştirilen eski edge) */
+  | { type: "edge"; edgeId: string; online: boolean; at: Date; removed?: boolean };
 
 export interface TelemetrySignals {
   /** running/state_code tag'lerinden çıkarılan çalışma bilgisi (tag modunda). */
@@ -174,10 +175,18 @@ export class StateEngine {
       }
     }
 
-    const edges = new Set([...[...this.profiles.values()].map((p) => p.edgeId), ...this.heartbeats.keys()]);
+    const used = new Set([...this.profiles.values()].map((p) => p.edgeId));
+    const edges = new Set([...used, ...this.heartbeats.keys()]);
     for (const edgeId of edges) {
       const last = this.heartbeats.get(edgeId) ?? this.edgeWatchedSince(edgeId);
-      if (now - last > this.settings.edgeTimeoutMs && this.edgeOnline.get(edgeId) !== false) {
+      if (now - last <= this.settings.edgeTimeoutMs) continue;
+      if (!used.has(edgeId)) {
+        // Hiçbir aktif makinenin kullanmadığı edge (ör. kodu değiştirilen/kaldırılan eski HUBBOX akışı):
+        // sinyali kesilince "erişilemiyor" uyarısı vermek yerine unutulur.
+        this.heartbeats.delete(edgeId);
+        this.edgeOnline.delete(edgeId);
+        events.push({ type: "edge", edgeId, online: false, at: new Date(last), removed: true });
+      } else if (this.edgeOnline.get(edgeId) !== false) {
         this.edgeOnline.set(edgeId, false);
         events.push({ type: "edge", edgeId, online: false, at: new Date(last) });
       }

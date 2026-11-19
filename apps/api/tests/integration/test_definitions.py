@@ -30,6 +30,20 @@ def test_planned_stop_outside_shift_rejected(client, admin):
     assert r.status_code == 422
 
 
+def test_overlapping_planned_stops_rejected(client, admin):
+    r = client.post("/api/shifts", headers=admin, json={
+        "site_id": default_site_id(client, admin), "name": unique("V"), "start_local": "08:00", "end_local": "16:00",
+        "planned_stops": [{"name": "Yemek", "start_local": "12:00", "duration_minutes": 30}, {"name": "Çay", "start_local": "12:10", "duration_minutes": 15}],
+    })
+    assert r.status_code == 422 and "çakışıyor" in r.text
+    # Gece yarısını aşan vardiyada sıralama vardiya başlangıcına göre: 23:45 + 15 dk, 00:00 çayıyla çakışmaz
+    r = client.post("/api/shifts", headers=admin, json={
+        "site_id": default_site_id(client, admin), "name": unique("Gece"), "start_local": "22:00", "end_local": "06:00",
+        "planned_stops": [{"name": "Çay", "start_local": "00:00", "duration_minutes": 15}, {"name": "Yemek", "start_local": "23:45", "duration_minutes": 15}],
+    })
+    assert r.status_code == 201, r.text
+
+
 def test_replace_shift_history(client, admin):
     s = client.post("/api/shifts", headers=admin, json={"site_id": default_site_id(client, admin), "name": unique("V"),
                                                         "start_local": "08:00", "end_local": "16:00"}).json()

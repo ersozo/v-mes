@@ -85,9 +85,12 @@ function Tree({ sites, data, sel, onSelect }: { sites: Site[]; data: HierarchyAr
       {icon}
     </button>
   );
+  // Makine adı öne, UNS kodu soluk (kod topic'te ve dağıtımda geçtiği için görünür kalır)
   const machineLabel = (m: HierarchyArea["lines"][number]["machines"][number]) => (
     <>
-      <span className={cn(!m.is_active && "text-muted line-through")}>{m.code}</span>
+      <span className={cn("min-w-0 truncate", !m.is_active && "text-muted line-through")} title={`${m.name} (${m.code})`}>
+        {m.name} <span className="font-normal text-[11px] text-muted">{m.code}</span>
+      </span>
       {!m.has_plc_config && <AlertTriangle className="ml-auto size-3.5 text-[var(--status-serious)]" aria-label="PLC konfigürasyonu yok" />}
     </>
   );
@@ -325,9 +328,9 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
         const created = await api<MachineDetail>("/api/machines", { method: "POST", json: { ...m, plc: plc.host ? plc : null } });
         return created.id;
       }
+      // Makine ayarları ve tag'ler tek istekte: zorunlu roller yeni tag listesine göre doğrulanır
       const { code: _code, ...patch } = m;
-      await api(`/api/machines/${id}`, { method: "PATCH", json: patch });
-      if (plc.host) await api(`/api/machines/${id}/plc`, { method: "PUT", json: plc });
+      await api(`/api/machines/${id}`, { method: "PATCH", json: plc.host ? { ...patch, plc } : patch });
       return id;
     },
     onSuccess: (newId) => {

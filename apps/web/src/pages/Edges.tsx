@@ -72,9 +72,9 @@ export function EdgesPage() {
 function EdgeDialog({ edge, onClose }: { edge: Edge | "new" | null; onClose: () => void }) {
   const qc = useQueryClient();
   const e = edge && edge !== "new" ? edge : null;
-  const [form, setForm] = useState({ code: "", name: "", nodered_url: "http://", is_active: true, notes: "" });
+  const [form, setForm] = useState({ code: "", name: "", nodered_url: "https://", is_active: true, notes: "" });
   useEffect(() => {
-    setForm({ code: e?.code ?? "", name: e?.name ?? "", nodered_url: e?.nodered_url ?? "http://", is_active: e?.is_active ?? true, notes: e?.notes ?? "" });
+    setForm({ code: e?.code ?? "", name: e?.name ?? "", nodered_url: e?.nodered_url ?? "https://", is_active: e?.is_active ?? true, notes: e?.notes ?? "" });
   }, [edge]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: () => {
@@ -96,7 +96,10 @@ function EdgeDialog({ edge, onClose }: { edge: Edge | "new" | null; onClose: () 
           </Field>
           <Field label="Ad">{(id) => <Input id={id} value={form.name} placeholder="Mekanik HUBBOX" onChange={(ev) => setForm({ ...form, name: ev.target.value })} />}</Field>
         </div>
-        <Field label="Node-RED adresi" hint="Sunucudan erişilebilen adres, ör. https://10.146.168.19:1880">
+        <Field label="Node-RED adresi"
+          hint={form.nodered_url.startsWith("http://")
+            ? <span className="text-[var(--status-serious)]">Adres http:// ile başlıyor. HUBBOX'taki Node-RED HTTPS kullanıyorsa https:// yazın; yoksa kontrol "yanıt vermeden kapandı" hatası verir.</span>
+            : "Sunucudan erişilebilen adres, ör. https://10.146.168.19:1880"}>
           {(id) => <Input id={id} className="font-mono" value={form.nodered_url} onChange={(ev) => setForm({ ...form, nodered_url: ev.target.value })} />}
         </Field>
         <Field label="Not">{(id) => <Input id={id} value={form.notes} placeholder="Konum, seri no…" onChange={(ev) => setForm({ ...form, notes: ev.target.value })} />}</Field>
