@@ -56,8 +56,13 @@ function connect(token: string): void {
   socket.on("disconnect", () => set((s) => ({ ...s, connected: false })));
   socket.on("connect_error", async (err) => {
     set((s) => ({ ...s, connected: false }));
-    // Token süresi dolduysa yenile; socket.io kendisi yeniden dener
-    if (err.message === "unauthorized") await refreshSession();
+    // Ağ/sunucu hatasında socket.io kendisi yeniden dener (socket.active). Sunucu bağlantıyı reddettiyse
+    // (ör. ingestion yeniden başladığında token'ın süresi dolmuştu) kendiliğinden denemez: token yenilenip
+    // elle yeniden bağlanılır. Oturum yenilenemezse onAuthChange soketi kapatır.
+    if (err.message !== "unauthorized") return;
+    const s = socket;
+    const session = await refreshSession();
+    if (session && s && s === socket && !s.active) setTimeout(() => s === socket && !s.active && s.connect(), 2000);
   });
 
   socket.on("snapshot", (snap: { machines: Omit<LiveMachine, "tags" | "tags_ts" | "counts">[]; edges: { edge_id: string; online: boolean; skew_seconds: number | null }[]; telemetry: Record<string, { ts: string; tags: Record<string, number> }> }) => {
