@@ -241,6 +241,14 @@ alias mes='docker compose -f /opt/v-mes/docker-compose.yml -f /opt/v-mes/docker-
 
 **Her HUBBOX'a CA sertifikası:** Node-RED broker sertifikasını `ca.crt` ile doğrular. `infra/certs/ca.crt` dosyasını her HUBBOX'ta Node-RED'in okuyabildiği bir yola koyun (Node-RED konteynerde çalışıyorsa veri klasörü altında, ör. `/data/certs/ca.crt`). Yol tüm HUBBOX'larda aynı olmalıdır. HUBBOX'ta SSH yoksa panelin Portainer'ından Node-RED konteynerinin konsolunu (`/bin/sh`) açıp `mkdir -p /data/certs` ve `cat > /data/certs/ca.crt` ile yapıştırabilirsiniz; `sha256sum` ile sunucudaki dosyayla karşılaştırın.
 
+**Her HUBBOX'a saat senkronu (`ntp-sync`):** HUBBOX panelinde NTP ayarı yok ve cihaz enerjisiz kalınca saati geriye (2017'ye) dönüyor; saat yanlışken MQTT TLS bağlantısı kurulamaz ("certificate is not yet valid") ve zaman damgaları bozulur. Çözüm, HUBBOX'taki Node-RED imajıyla çalışan küçük bir konteyner: saati kurumsal NTP sunucusundan (`10.144.4.21`, `10.144.4.22`, UDP 123) alır, donanım saatine yazar, saatte bir tekrarlar.
+
+1. Portainer → **Containers** → Node-RED konteynerinin **Image** değerine bakın (ör. `nodered/node-red:4.1.3`).
+2. Portainer → **Stacks** → **Add stack** → ad `ntp-sync` → *Web editor*'e `infra/hubbox/ntp-sync.yml` içeriğini yapıştırın; `image:` satırını 1. adımdaki imajla aynı yapın (HUBBOX'ta internet yok; imaj çekilemez) → **Deploy the stack**.
+3. Stack `/dev/rtc0` hatasıyla başlamazsa dosyadaki `devices` bölümünü silip yeniden dağıtın.
+4. **Containers → ntp-sync → Logs:** "saat ayarlandi" ve doğru UTC saat görünmeli. Node-RED konsolunda `date -u` da doğru olmalı.
+5. **Yeniden başlatma testi** (üretim dışında): HUBBOX'ın enerjisini kesip açın; bir dakika içinde saat düzelmeli, Node-RED MQTT'ye yeniden bağlanmalı ve V-MES'te "Edge saati kaymış" uyarısı olmamalı.
+
 `.env` içinde:
 
 ```ini

@@ -48,7 +48,7 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 - [ ] HUBBOX içinde Docker üzerinde **Node-RED** çalışıyor (3.x / 4.x / 5.x).
 - [ ] Node-RED'de **`node-red-contrib-s7` (3.x)** yüklü (☰ → *Manage palette* → *Installed*).
 - [ ] Node-RED editörü/Admin API'si **kullanıcı adı ve şifreyle korunuyor**. Bilgiler tüm HUBBOX'larda aynı ve sunucunun `.env` dosyasındaki `EDGE_NODERED_USER` / `EDGE_NODERED_PASSWORD` ile eşleşiyor. Varsayılan şifreler değiştirilmeli.
-- [ ] HUBBOX saati **NTP ile senkron** (zaman damgaları HUBBOX'ta atanır). Sistem kaymayı ölçer; 30 saniyeyi aşarsa uyarı verir.
+- [ ] HUBBOX saati **NTP ile senkron** (zaman damgaları HUBBOX'ta atanır). Panelde NTP ayarı olmadığından Portainer'a `ntp-sync` stack'i kurulur (`infra/hubbox/ntp-sync.yml`, adımlar: KURULUM-UBUNTU.md §6.1). Sistem kaymayı ölçer; 30 saniyeyi aşarsa uyarı verir.
 - [ ] HUBBOX'ın makine ağı tarafında PLC'ye erişim var (mevcut Node-RED akışlarıyla doğrulanabilir).
 - [ ] Güvenlik: HUBBOX güvenlik duvarında PLC'nin 102 portu yalnızca HUBBOX'ın kendisine açık.
 

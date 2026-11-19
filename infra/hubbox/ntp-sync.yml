@@ -1,0 +1,45 @@
+# HUBBOX saat senkronu (Portainer → Stacks → Add stack → Web editor'e yapıştırın; ad: ntp-sync)
+#
+# HUBBOX panelinde NTP ayarı yok ve cihaz hafta sonu enerjisiz kalınca saati 2017'ye dönüyor; bu da MQTT TLS
+# bağlantısını ("certificate is not yet valid") ve zaman damgalarını bozuyor. Bu konteyner saati kurumsal NTP
+# sunucusundan alır, cihazın donanım saatine (RTC) yazar ve saatte bir tekrarlar.
+#
+# - İnternet olmadığından yeni imaj çekilmez: HUBBOX'ta zaten bulunan Node-RED imajı kullanılır (busybox ntpd,
+#   hwclock ve timeout içerir). Aşağıdaki image satırını Node-RED konteynerinin imajıyla aynı yapın
+#   (Portainer → Containers → Node-RED konteyneri → Image). Eski Portainer pull_policy'yi tanımazsa o satırı silin.
+# - İlk kurulum (Mekanik HUBBOX'ı, 2026-11-19): saat 2017'den tek adımda düzeldi (offset ~9,3 yıl), RTC yazıldı;
+#   enerji kesip açma testinde saat doğru geldi.
+# - Saat çekirdek düzeyindedir: konteynerin ayarladığı saat bütün cihaz için geçerlidir (SYS_TIME yetkisi).
+# - /dev/rtc0 yoksa stack "no such file or directory" hatasıyla başlamaz: o zaman devices bölümünü silin
+#   (saat yine ayarlanır, yalnızca RTC'ye yazılmaz; açılışta düzelmesi bir dakikayı bulabilir).
+# - Betikte dolar işareti bilinçli olarak kullanılmadı (kopyala-yapıştır yolunda bozuluyor).
+
+services:
+  ntp-sync:
+    image: nodered/node-red:latest      # HUBBOX'taki Node-RED imajı (Mekanik HUBBOX'ı: latest = 4.1.3, alpine, arm64)
+    pull_policy: never                  # internet yok; cihazdaki imaj kullanılır
+    container_name: ntp-sync
+    restart: always
+    user: "0"
+    cap_add:
+      - SYS_TIME
+    devices:
+      - /dev/rtc0:/dev/rtc0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if timeout 60 ntpd -n -q -p 10.144.4.21 -p 10.144.4.22; then
+            hwclock -w -u 2>/dev/null && echo "RTC yazildi" || echo "RTC yazilamadi (aygit yok)"
+            echo "saat ayarlandi: " && date -u
+            sleep 3600
+          else
+            echo "NTP sunucusuna ulasilamadi; 30 sn sonra tekrar" && date -u
+            sleep 30
+          fi
+        done
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
