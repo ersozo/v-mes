@@ -186,7 +186,9 @@ export function Waterfall({ metrics, type }: { metrics: OeeMetrics; type: Waterf
         <div className="relative size-[200px] shrink-0">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
+              {/* Ortadaki OEE yazısı sonradan çizildiği için tooltip'in önüne geçiyordu: tooltip öne alınır */}
               <Tooltip
+                wrapperStyle={{ zIndex: 10 }}
                 content={(p) => {
                   const d = (p as { active?: boolean; payload?: readonly { payload: Part }[] }).payload?.[0]?.payload;
                   if (!(p as { active?: boolean }).active || !d) return null;
