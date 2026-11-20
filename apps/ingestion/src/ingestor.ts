@@ -168,7 +168,11 @@ export class Ingestor {
     if (running === undefined && stateCode !== undefined) running = stateCode === 1;
 
     this.trimBuffer();
-    this.realtime?.telemetry(scopeOf(machine), { machine_id: machine.id, code: machine.code, ts: tm.data.ts, tags });
+    // total_count: "Toplam sayaç" rolündeki tag'in değeri (tag adı makineye göre değişir, ör. ist7_sayac); anlık hız için
+    const totalTag = [...machine.tagRoles].find(([, role]) => role === "total_count")?.[0];
+    this.realtime?.telemetry(scopeOf(machine), {
+      machine_id: machine.id, code: machine.code, ts: tm.data.ts, tags, total_count: totalTag === undefined ? null : (tags[totalTag] ?? null),
+    });
     this.handleEvents(this.engine.onTelemetry(machine.id, ts, { running, countIncreased }, now));
 
     if (this.buffer.length >= this.cfg.FLUSH_MAX_ROWS) void this.flush();

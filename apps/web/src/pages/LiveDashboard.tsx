@@ -8,7 +8,8 @@ import { Card, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { clock, duration, num, pct, since, time } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { ratePerMinute, useLive, type LiveMachine } from "../lib/live";
+import { liveCycle } from "../lib/cycle";
+import { useLive, type LiveMachine } from "../lib/live";
 import type { HierarchyArea, LiveOee, Machine, ProductionOrder } from "../lib/types";
 
 export function LiveDashboard() {
@@ -130,7 +131,8 @@ export function LiveDashboard() {
 function MachineCard({ machine, live, oee, order }: { machine: Machine; live: LiveMachine | undefined; oee: LiveOee["machines"][number] | undefined; order?: ProductionOrder }) {
   const now = useNow(1000);
   const state = live?.state ?? null;
-  const rate = ratePerMinute(live);
+  const cycle = liveCycle(live?.counts, now);
+  const ideal = order?.ideal_cycle_seconds ?? null;
   const downtimeFor = live?.downtime_start ? since(live.downtime_start, now) : null;
 
   return (
@@ -166,8 +168,15 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
           <div>
             <div className="text-[12px] text-muted">Anlık hız</div>
             <div className="text-xl font-semibold">
-              {rate === null ? <span className="text-[13px] font-normal text-muted">{state === "running" ? "ölçülüyor…" : "—"}</span> : <>{num(rate, 1)} <span className="text-[12px] font-normal text-muted">adet/dk</span></>}
+              {cycle === null ? <span className="text-[13px] font-normal text-muted">{state === "running" ? "ölçülüyor…" : "—"}</span> : <>{num(cycle.perMinute, 1)} <span className="text-[12px] font-normal text-muted">adet/dk</span></>}
             </div>
+            {(cycle || ideal) && (
+              <div className="mt-1 text-[11px] text-muted tabular">
+                {cycle && <>çevrim {num(cycle.cycleSeconds, 1)} sn</>}
+                {cycle && ideal && " · "}
+                {ideal && <>ideal {num(ideal, 1)} sn</>}
+              </div>
+            )}
           </div>
         </div>
 

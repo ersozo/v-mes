@@ -14,7 +14,8 @@ import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { dateTime, duration, num, since, time } from "../lib/format";
 import { useNow } from "../lib/hooks";
-import { ratePerMinute, useLive } from "../lib/live";
+import { liveCycle } from "../lib/cycle";
+import { useLive } from "../lib/live";
 import type { Downtime, LiveOee, MachineDetail, StationsResponse, TelemetryResponse, TimelineResponse } from "../lib/types";
 
 export function MachineDetailPage() {
@@ -44,7 +45,7 @@ export function MachineDetailPage() {
   const hasStations = (m.plc?.tags ?? []).some((t) => t.station != null);
   // Ayrı grafiği olan process tag'i yoksa İstasyonlar kartı canlı değerlerin yanındaki boş alana yerleşir
   const stationsBeside = hasStations && processTags.length === 0;
-  const rate = ratePerMinute(live);
+  const cycle = liveCycle(live?.counts, now);
 
   return (
     <div className="mx-auto max-w-[1400px]">
@@ -58,7 +59,7 @@ export function MachineDetailPage() {
             <span className="text-muted">{m.code}</span>
             <StateBadge state={live?.state} />
             {live?.since && <span>{duration(since(live.since, now))} süredir</span>}
-            {rate !== null && <span>· {num(rate, 1)} adet/dk</span>}
+            {cycle && <span>· {num(cycle.perMinute, 1)} adet/dk · çevrim {num(cycle.cycleSeconds, 1)} sn</span>}
           </span>
         }
       />

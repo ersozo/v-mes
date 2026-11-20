@@ -14,7 +14,7 @@ export interface LiveMachine {
   downtime_start: string | null;
   tags: Record<string, number>;
   tags_ts: string | null;
-  /** Son ~2 dakikalık total_count örnekleri (anlık hız için) */
+  /** Son ~10 dakikalık toplam sayaç örnekleri ("Toplam sayaç" rolündeki tag; anlık hız ve çevrim için) */
   counts: { t: number; v: number }[];
 }
 
@@ -81,11 +81,13 @@ function connect(token: string): void {
     });
   });
 
-  socket.on("telemetry", (t: { machine_id: number; code: string; ts: string; tags: Record<string, number> }) => {
+  // total_count: ingestion'ın "Toplam sayaç" rolündeki tag'den verdiği değer (tag adı makineye göre değişir)
+  socket.on("telemetry", (t: { machine_id: number; code: string; ts: string; tags: Record<string, number>; total_count?: number | null }) => {
     const prev = state.machines[t.machine_id];
     const now = new Date(t.ts).getTime();
-    const counts = [...(prev?.counts ?? []), ...(t.tags.total_count !== undefined ? [{ t: now, v: t.tags.total_count }] : [])].filter(
-      (c) => now - c.t <= 120_000,
+    const total = t.total_count ?? null;
+    const counts = [...(prev?.counts ?? []), ...(total !== null ? [{ t: now, v: total }] : [])].filter(
+      (c) => now - c.t <= 600_000,   // yavaş makinelerde de çevrim ölçülebilsin (bkz. lib/cycle.ts)
     );
     patchMachine(t.machine_id, t.code, { tags: t.tags, tags_ts: t.ts, last_ts: t.ts, counts });
   });
@@ -140,13 +142,3 @@ export function useLive<T>(selector: (s: LiveState) => T, key: unknown = null): 
   });
 }
 
-/** Son örneklerden dakikadaki adet (yeterli veri yoksa null). Sayaç sıfırlanmasını yok sayar. */
-export function ratePerMinute(m: LiveMachine | undefined): number | null {
-  const c = m?.counts ?? [];
-  if (c.length < 2) return null;
-  const first = c[0]!;
-  const last = c[c.length - 1]!;
-  const dt = (last.t - first.t) / 60_000;
-  if (dt < 0.25 || last.v < first.v) return null;
-  return (last.v - first.v) / dt;
-}
