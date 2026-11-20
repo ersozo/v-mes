@@ -59,7 +59,7 @@ export function MachineDetailPage() {
             <span className="text-muted">{m.code}</span>
             <StateBadge state={live?.state} />
             {live?.since && <span>{duration(since(live.since, now))} süredir</span>}
-            {cycle && <span>· {num(cycle.perMinute, 1)} adet/dk · çevrim {num(cycle.cycleSeconds, 1)} sn</span>}
+            {cycle && <span>· çevrim {num(cycle.cycleSeconds, 1)} sn · {num(cycle.perMinute, 1)} adet/dk</span>}
           </span>
         }
       />

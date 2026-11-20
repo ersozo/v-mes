@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { Meter, StatTile } from "../components/figures";
 import { useSites } from "../components/SitePicker";
 import { STATE_META, StateBadge } from "../components/state";
-import { Card, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
+import { Card, cn, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
 import { api } from "../lib/api";
 import { clock, duration, num, pct, since, time } from "../lib/format";
 import { useNow } from "../lib/hooks";
@@ -133,6 +133,9 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
   const state = live?.state ?? null;
   const cycle = liveCycle(live?.counts, now);
   const ideal = order?.ideal_cycle_seconds ?? null;
+  // Ölçülen çevrim idealden %10'dan fazla uzunsa (yavaşlama) değer turuncu
+  const slowBy = cycle && ideal ? cycle.cycleSeconds / ideal - 1 : null;
+  const slow = slowBy !== null && slowBy > 0.1;
   const downtimeFor = live?.downtime_start ? since(live.downtime_start, now) : null;
 
   return (
@@ -166,15 +169,19 @@ function MachineCard({ machine, live, oee, order }: { machine: Machine; live: Li
             )}
           </div>
           <div>
-            <div className="text-[12px] text-muted">Anlık hız</div>
-            <div className="text-xl font-semibold">
-              {cycle === null ? <span className="text-[13px] font-normal text-muted">{state === "running" ? "ölçülüyor…" : "—"}</span> : <>{num(cycle.perMinute, 1)} <span className="text-[12px] font-normal text-muted">adet/dk</span></>}
+            {/* Yöneticiler bu makineleri çevrim süresiyle değerlendirir: çevrim öne, hız altta */}
+            <div className="text-[12px] text-muted">Çevrim süresi</div>
+            <div className="text-xl font-semibold" title={slow ? `İdeal çevrimden %${num(slowBy! * 100)} yavaş` : undefined}>
+              {cycle === null ? <span className="text-[13px] font-normal text-muted">{state === "running" ? "ölçülüyor…" : "—"}</span>
+                : <><span className={cn(slow && "text-[var(--status-serious)]")}>{num(cycle.cycleSeconds, 1)}</span> <span className="text-[12px] font-normal text-muted">sn</span></>}
             </div>
             {(cycle || ideal) && (
               <div className="mt-1 text-[11px] text-muted tabular">
-                {cycle && <>çevrim {num(cycle.cycleSeconds, 1)} sn</>}
-                {cycle && ideal && " · "}
                 {ideal && <>ideal {num(ideal, 1)} sn</>}
+                {/* Renk tek işaret olmasın: yavaşlama oranı metin olarak da */}
+                {slow && <span className="text-[var(--status-serious)]"> (+%{num(slowBy! * 100)})</span>}
+                {cycle && ideal && " · "}
+                {cycle && <>{num(cycle.perMinute, 1)} adet/dk</>}
               </div>
             )}
           </div>
