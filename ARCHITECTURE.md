@@ -415,3 +415,81 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 6 | Sağlamlaştırma | TLS, retention/partition job'ları, uçtan uca testler, dokümantasyon |
 | 7 | Saha doğrulaması | Fiziksel S7-1200/1500 test PLC'si ile bağlantı, PLC bağlantı testi uç noktası, gerçek adreslerle akış doğrulaması |
 | 8 | Fabrika seviyesi ve vardiya planlaması — **uygulandı (2026-11-18, V006)** | `sites`, `areas.site_id`; tekil makine = `is_standalone` tek makineli hat; vardiyalar fabrika bazında ve sürümlü (`shift_versions`); çalışma düzenleri; hat planı (`line_plans`, planlama birimi hat; varsayılan düzen = süresiz kayıt); `machine_shifts` kaldırıldı. Ekranlar: konfigüratörde fabrika seviyesi ve tekil makine, Tanımlar → Vardiyalar'da sürümler ve çalışma düzenleri, yeni **Vardiya planı** ekranı, raporlarda fabrika kapsamı (tek fabrikada gizli), canlı panelde fabrika başına vardiya. Fabrika bazında yetki ve saat dilimi gerekmedi (her fabrika ayrı sunucu, Buzdolabı 1 + 2 aynı sunucuda ortak yetkiyle; hepsi Türkiye'de). UNS topic'i değişmedi. Sahaya boş veritabanıyla kurulur: Buzdolabı 2 hiyerarşisi `b2-` slug'larıyla yeniden tanımlanır, Mekanik'in akışı yeniden dağıtılır. **Sonraya bırakılanlar:** istisnalar (bayram/tatil "üretim yok", fazla mesai "ek vardiya") planın üstüne ayrı bir katman olarak eklenir. **Ayrı iş (montaj bandı devreye girmeden önce):** seri hatta hat OEE'si hattın çıkışına (son istasyon sayacı, darboğaz çevrimi) göre hesaplanmalı; şu an makine toplamı alınıyor. |
+| 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **taslak (2026-11-25)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
+
+### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
+
+> **Durum: taslak, uygulanmadı.** Kesinleşen kısımlar uygulama sırasında §1, §7 ve §8'e taşınır.
+
+**Karar (2026-11-25):** Yeni makine ve hatlarda PLC'lere fabrika ağından doğrudan erişilebiliyor; eski makineler ise HUBBOX arkasında kalıyor. Bu yüzden iki yol **aynı kurulumda birlikte** kullanılır. Hangi yolun kullanılacağı makine bazında seçilir, çünkü atama zaten `machine_plc_configs.edge_id` ile yapılıyor.
+
+```
+ Eski makine:  PLC ──► HUBBOX (Node-RED, inline MQTT) ──MQTT/TLS 8883──┐
+                                                                     ├──► EMQX ──► Ingestion
+ Yeni makine:  PLC ──TCP 102──► Sunucu (nodered konteyneri) ──1883 (iç)─┘
+```
+
+Değerlendirilen diğer seçenekler:
+- **Yalnızca sunucu Node-RED'i:** Eski makineler için uygun değil. Bu makinelerin PLC'leri izole ağda ve çoğunun IP'si aynı (`192.168.10.1`).
+- **Alan başına ayrı edge VM/IPC (OT DMZ):** Şimdilik gerek yok. Makine sayısı veya IT'nin segmentasyon talebi bunu gerektirirse eklenir. Bu edge'ler, MQTT/TLS ile bağlandıkları için davranış olarak HUBBOX'a benzer.
+- **Ingestion içinde yerleşik S7 sürücüsü:** Node-RED zinciri (akış üretimi, deploy, status, simülatör) çalışıyor ve test edilmiş; değiştirilmez.
+
+#### Edge türleri
+
+| | `hubbox` (mevcut) | `local` (yeni) |
+|---|---|---|
+| Node-RED | HUBBOX içindeki konteyner, ör. `https://10.146.168.19:1880` | Sunucudaki compose `nodered` servisi, `http://nodered:1880` (sabit) |
+| Admin API kimliği | `EDGE_NODERED_USER/PASSWORD`, `EDGE_NODERED_TLS_VERIFY` | `NODERED_ADMIN_USER/PASSWORD` (compose zaten tanımlıyor; API'ye de verilir) |
+| Akıştaki MQTT | `inline`: host, kullanıcı ve CA yolu akışa yazılır (`FLOW_MQTT_*`) | `env`: `${MQTT_HOST}` vb., Docker iç ağında `emqx:1883`, TLS yok |
+| PLC erişimi | HUBBOX'un makine ağı | Sunucudan PLC'ye yönlendirilmiş fabrika ağı (TCP 102) |
+| Saat | HUBBOX'ta `ntp-sync` yığını gerekli (§6.1 kurulum) | Sunucu saati (kurumsal NTP); ek iş yok |
+| Uyumluluk kontrolü | Mevcut kontroller | Aynı kontroller; ek olarak PLC erişimi (bkz. bağlantı testi) |
+
+- Bir kurulumda en fazla **bir** `local` edge olur (filtreli benzersiz indeks). Kodu kurulumda sabittir, ör. `sunucu`. Heartbeat ve makine bazında `status` aynen çalışır.
+- `FLOW_MQTT_MODE` artık global olarak kullanılmaz; mod edge türünden gelir. `FLOW_MQTT_HOST/USER/PASSWORD/TLS/CA_FILE` yalnızca `hubbox` edge'lerine uygulanır. Eski `.env` dosyalarında kalan `FLOW_MQTT_MODE` yok sayılır ve bir uyarı loglanır.
+- Edge kimlik bilgileri veritabanına yazılmaz; türe göre `.env` dosyasından seçilir.
+
+#### Veri modeli (V008, taslak)
+- `edges.kind varchar(16) NOT NULL DEFAULT 'hubbox'` ve `CHECK (kind IN ('hubbox','local'))`.
+- `WHERE kind = 'local'` filtreli benzersiz indeks.
+- Mevcut kayıtlar `hubbox` olarak kalır; veri taşıma gerekmez.
+
+#### Akış üretimi ve deploy
+- Akış üreteci `MqttOptions`'ı edge başına kurar: `local` için `mode=env, tls=false`, `hubbox` için bugünkü `FLOW_MQTT_*` ayarları. Sekme ve düğüm yapısı iki türde aynıdır.
+- **Makineyi edge'ler arasında taşımak:** Konfigüratörde makinenin edge'i değiştirilir, ardından iki edge de deploy edilir. Eski edge'de hattın başka makinesi kalmadıysa o hattın sekmesi silinir; kaldıysa sekme yeniden üretilir. Yeni edge'de sekme eklenir. Aynı hattaki makineler farklı edge'lerde olabilir, çünkü her edge'de hat sekmesi yalnızca o edge'in makinelerini içerir. Taşıma sırasında PLC kısa süre iki edge'den okunabilir veya hiç okunmayabilir: önce yeni edge, sonra eski edge deploy edilir; sayaç farkı ve boşluk (`*_gap`) mantığı bu durumu karşılar. Bu senaryo test edilmelidir.
+- **PLC bağlantı testi** (`POST /api/machines/{id}/plc/test`, §7.1'de ertelenmişti) bu aşamada eklenir. Doğrudan erişimde kurulumun ilk adımı budur: edge türünden bağımsız olarak Node-RED üzerinden tek seferlik okuma yapılır, ulaşılamama, PUT/GET kapalı veya adres hatası ayrı ayrı raporlanır.
+
+#### Arayüz
+- **Edge formu:** Tür seçimi eklenir. `local` seçilince URL sabittir ve gizlenir; zaten bir `local` edge varsa bu seçenek devre dışı kalır.
+- **Konfigüratörde makinenin edge seçimi:** Listede tür etiketi gösterilir ("Sunucu (doğrudan)" / "HUBBOX").
+- **Edge Kontrol ekranı:** MQTT satırı türe göre gösterilir (iç 1883 veya 8883 TLS + CA).
+
+#### Ağ ve PLC gereksinimleri (doğrudan erişim)
+- PLC'nin fabrika ağında **benzersiz ve sunucudan yönlendirilebilir** bir IP'si olmalıdır. Aynı IP ile teslim edilmiş makineler HUBBOX ile kalır. Alternatifi, makine başına 1:1 NAT yapan bir router'dır; o seçenek bu aşamanın kapsamı dışındadır.
+- IT kuralı: sunucu (ör. `10.3.65.98`) → PLC ağı, **yalnızca TCP 102**, bağlantıyı yalnızca sunucu başlatır. PLC'den sunucuya hiçbir kural gerekmez.
+- §7.2 aynen geçerlidir: PUT/GET açık, okunan DB'lerde "optimized block access" kapalı. PLC'ye yazılmaz.
+- PLC'nin eşzamanlı bağlantı kapasitesi HMI, SCADA ve TIA bağlantılarıyla paylaşılır; edge makine başına tek bağlantı açar.
+- **Yük:** Tek Node-RED süreci birçok PLC'yi okur. `poll_ms` 1000 ile onlarca makine beklenen yüktür; sunucuda Node-RED'in CPU ve bellek kullanımı izlenir. Belirgin bir sınır görülürse ikinci bir edge (alan başına edge VM) eklenir.
+
+#### Hata davranışı
+- Sunucu ile PLC arasındaki ağ koparsa yalnızca ilgili makine `offline` olur. Yerel edge'in heartbeat'i sürer, böylece edge düşmesi ile PLC kopması ayrı ayrı görünür (§8). Kesinti sırasında sayılan adetler bağlantı gelince `*_gap` olarak yazılır (§9).
+- Edge ile broker aynı sunucuda olduğu için tampon (store-and-forward) gerekmez.
+- Sunucu düşerse tüm sistem zaten durur; yerel edge ek bir tek-nokta-arıza oluşturmaz.
+
+#### Uygulama sırasında güncellenecek dokümanlar
+- §1 diyagramı, §7.1 madde 3–4 (edge türleri, MQTT modu), §8 ilk madde (PLC'lere iki erişim yolu).
+- `docs/KURULUM-UBUNTU.md`: `FLOW_MQTT_*` ayarları yalnızca HUBBOX için; yerel edge kaydı; IT kural talebi metni.
+- `docs/YENI-MAKINE-EKLEME.md`: Başa "HUBBOX mı, doğrudan mı?" karar adımı eklenir (benzersiz IP, TCP 102 kuralı, bağlantı testi).
+
+#### Pilot
+Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyla: IT kuralı, bağlantı testi, `local` edge'e atama, deploy ve bir vardiya boyunca HUBBOX'lı bir makineyle karşılaştırmalı gözlem.
+
+#### Sonraya bırakılanlar
+- Alan başına ayrı edge VM/IPC (OT DMZ, MQTT köprüsü ve tampon ile).
+- OPC UA sürücüsü: S7-1500'ün dahili sunucusu. Optimize DB'leri ve sembolik erişimi açar; PLC'de runtime lisansı gerekebilir.
+- Eski makinelerin NAT router ile doğrudan erişime alınması.
+
+#### Açık sorular
+- IT, sunucu VLAN'ından yeni hatların PLC ağına TCP 102 izni verecek mi? Yoksa OT tarafında ayrı bir edge mi isteyecek?
+- Kurulum başına doğrudan erişilecek PLC sayısı nedir (yük tahmini)?
+- Bu PLC'leri okuyan başka sistemler (SCADA vb.) var mı?
