@@ -2,6 +2,8 @@ import io
 
 from openpyxl import Workbook
 
+from tests.tia_pdf import make_pdf
+
 
 def xlsx(rows) -> bytes:
     wb = Workbook()
@@ -22,6 +24,20 @@ def test_upload_xlsx(client, users):
     body = r.json()
     assert body["db_number"] == 200
     assert {x["address"] for x in body["rows"]} == {"DB200,X952.2", "DB200,WORD956"}
+
+
+def test_upload_tia_pdf(client, users):
+    def row(name: str, typ: str, off: str, start: str) -> str:   # sütunlar başlıkla aynı konumda başlar
+        return f"{'    ' + name:<21}{typ:<14}{off:<9}{start}"
+
+    pdf = make_pdf([["olma_ust [DB200]", "Name                 Data type     Offset   Start value", "  Static",
+                     row("ist5_kosu", "Bool", "952.2", "false"), row("ist5_sayac", "Word", "956.0", "16#0")]])
+    r = client.post("/api/plc/import", headers=users["engineer"], files={"file": ("olmaUstPanel.pdf", pdf, "application/pdf")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["db_number"] == 200 and [x["address"] for x in body["rows"]] == ["DB200,X952.2", "DB200,WORD956"]
+    bad = client.post("/api/plc/import", headers=users["admin"], files={"file": ("bozuk.pdf", b"%PDF-1.4 bozuk", "application/pdf")})
+    assert bad.status_code == 422 and ".pdf" in bad.json()["detail"]
 
 
 def test_paste_text_with_db_override(client, users):

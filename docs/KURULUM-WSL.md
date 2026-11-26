@@ -317,7 +317,7 @@ HUBBOX'tan sanal makinenin MQTT portuna erişimi ayrıca doğrulamak için HUBBO
 Arayüzde **PLC konfigüratörü**:
 1. Alan → hat → makine ekleyin; **edge** olarak HUBBOX'ı seçin.
 2. PLC: `192.168.10.1`, port 102, rack/slot `0/1` (S7-1500).
-3. Tag'ler: **TIA'dan içe aktar** → DB tablosunu (.xlsx) seçin → satırları seçip rolleri atayın (toplam sayaç, çalışıyor bit'i…).
+3. Tag'ler: **TIA'dan içe aktar** → DB'nin TIA'dan yazdırıldığı PDF'i (veya .xlsx tabloyu) seçin → satırları seçip rolleri atayın (toplam sayaç, çalışıyor bit'i…).
 4. **Node-RED dağıtımı** kartında HUBBOX için farkı gözden geçirip **Dağıt**.
 5. Canlı panelde makinenin "Çalışıyor/Duruyor" durumuna geçtiğini ve tag değerlerinin aktığını doğrulayın; **Edge cihazları**nda HUBBOX "Çevrimiçi" ve saati "senkron" olmalı.
 

@@ -12,7 +12,7 @@ from mes_api.flows import plc_test
 from mes_api.flows.generator import MachineSpec, TagSpec
 from mes_api.flows.nodered import NodeRedAdmin
 from mes_api.flows.repository import EdgeRow
-from mes_api.plc_import import MAX_BYTES, parse_rows, read_text, read_xlsx
+from mes_api.plc_import import MAX_BYTES, parse_pdf, parse_rows, read_text, read_xlsx
 from mes_api.routers.hierarchy import PlcConfigIn
 from mes_api.settings import NodeRedSettings
 
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/plc", tags=["plc"], dependencies=[Depends(can_co
 
 @router.post("/import")
 async def import_tags(
-    file: UploadFile | None = File(default=None, description="TIA'dan dışa aktarılmış .xlsx veya .csv"),
+    file: UploadFile | None = File(default=None, description="TIA'dan dışa aktarılmış .xlsx/.csv veya DB'nin yazdırıldığı .pdf"),
     text: str | None = Form(default=None, description="DB editöründen kopyalanan satırlar (sekmeyle ayrılmış)"),
     db_number: int | None = Form(default=None, ge=1, le=65535),
 ) -> dict:
@@ -34,12 +34,14 @@ async def import_tags(
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Dosya en fazla 2 MB olabilir")
         name = (file.filename or "").lower()
         try:
+            if name.endswith(".pdf") or data[:5] == b"%PDF-":
+                return await run_in_threadpool(parse_pdf, data, db_number)
             if name.endswith((".xlsx", ".xlsm")) or data[:2] == b"PK":
                 rows = await run_in_threadpool(read_xlsx, data)
             else:
                 rows = read_text(data.decode("utf-8-sig", errors="replace"))
         except Exception:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Dosya okunamadı; .xlsx veya .csv olmalı")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Dosya okunamadı; .xlsx, .csv veya TIA'dan yazdırılmış .pdf olmalı")
     else:
         if len(text or "") > MAX_BYTES:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Metin çok uzun")

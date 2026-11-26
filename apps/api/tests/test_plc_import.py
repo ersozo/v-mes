@@ -93,3 +93,78 @@ def test_suggest_name():
     assert suggest_name("MakinaIstasyonData[7].sonsuzSayici") == "makina_istasyon_data_7_sonsuz_sayici"
     assert suggest_name("Çıkış Sensörü") == "cikis_sensoru"
     assert suggest_name("1.Istasyon") == "t_1_istasyon"
+
+
+# --- TIA "Print → PDF" -------------------------------------------------------------------------------------------------
+from mes_api.plc_import import parse_pdf, parse_pdf_layout  # noqa: E402
+from tests.tia_pdf import make_pdf  # noqa: E402
+
+HEADER = "Name                          Data type              Offset   Start value   Retain   Comment"
+# Gerçek bir TIA çıktısından (DB200) alınmış yerleşim
+DEMO = [
+    "vesOfis / PLC_1 [CPU 1215C DC/DC/DC] / Program blocks",
+    "db_200_demo [DB200]",
+    "Name                       db_200_demo                                   Number                      200",
+    HEADER,
+    "      Static",
+    "          Start                 Bool                    0.0      false         False",
+    "          Sayı                  Word                   2.0      16#0          False    toplam sayaç",
+]
+NESTED = [
+    "mekanik [DB200]",
+    HEADER,
+    "      Static",
+    "          MODEL_ADI             String                 16.0     ''            False",
+    "          MakinaIstasyonData    Array[1..30] of Struct 892.0",
+    "              MakinaIstasyonData[1]  Struct            892.0",
+    "                  girisSensoru  Bool                   892.0    false         False",
+    "                  kosuBiti      Bool                   892.2    false         False    istasyon koşuyor",
+    "                  sonsuzSayici  UInt                   896.0    0             False",
+    "              MakinaIstasyonData[2]  Struct            902.0",
+    "                  kosuBiti      Bool                   902.2    false         False",
+    "          Alarm                 Struct                 1200.0",
+    "              Bitler            Array[0..1] of Bool    1200.0",
+    "                  Bitler[0]     Bool                   1200.0   false         False",
+    "                  Bitler[1]     Bool                   1200.1   false         False",
+    "          ToplamAdet            DInt                   1202.0   0             False",
+]
+
+
+def test_pdf_demo_layout():
+    r = parse_pdf(make_pdf([DEMO]))
+    assert r["db_number"] == 200 and r["warnings"] == []
+    assert [(x["path"], x["address"]) for x in r["rows"]] == [("Start", "DB200,X0.0"), ("Sayı", "DB200,WORD2")]
+    assert r["rows"][1]["name"] == "sayi"
+
+
+def test_pdf_nested_structs_follow_indentation():
+    entries, db, warnings = parse_pdf_layout(["\n".join(NESTED)])
+    r = parse_pdf(make_pdf([NESTED]))
+    by = {x["path"]: x for x in r["rows"]}
+    assert db == 200 and not warnings
+    assert by["MakinaIstasyonData[1].kosuBiti"]["address"] == "DB200,X892.2"
+    assert by["MakinaIstasyonData[1].kosuBiti"]["suggested_station"] == 1
+    assert by["MakinaIstasyonData[2].kosuBiti"]["suggested_station"] == 2
+    assert by["MakinaIstasyonData[1].sonsuzSayici"]["address"] == "DB200,WORD896"
+    assert by["Alarm.Bitler[1]"]["address"] == "DB200,X1200.1"
+    assert "Alarm.Bitler" not in by           # elemanları listelenmiş dizinin kendisi satır olmaz
+    assert by["ToplamAdet"]["address"] == "DB200,DINT1202"    # struct bittikten sonra kök seviyeye döner
+    assert not by["MODEL_ADI"]["supported"]
+    assert "MakinaIstasyonData" not in by     # struct dizisi: yalnızca alanları
+
+
+def test_pdf_page_break_keeps_hierarchy():
+    page1, page2 = NESTED[:7], ["mekanik [DB200]", HEADER, *NESTED[7:]]
+    r = parse_pdf(make_pdf([page1, page2]))
+    paths = [x["path"] for x in r["rows"]]
+    assert "MakinaIstasyonData[1].sonsuzSayici" in paths and "MakinaIstasyonData[2].kosuBiti" in paths and "ToplamAdet" in paths
+
+
+def test_pdf_db_override_optimized_and_multiple_dbs():
+    assert parse_pdf(make_pdf([DEMO]), db_number=5)["rows"][0]["address"] == "DB5,X0.0"
+    optimized = parse_pdf(make_pdf([["x [DB3]", "Name             Data type       Start value", "  Sayac          DInt            0"]]))
+    assert optimized["rows"] == [] and any("Offset sütunu yok" in w for w in optimized["warnings"])
+    unknown = parse_pdf(make_pdf([["merhaba dünya"]]))
+    assert unknown["rows"] == [] and any("başlığı" in w for w in unknown["warnings"])
+    two = parse_pdf(make_pdf([DEMO, ["diger [DB201]", HEADER, "      Static", "          Baska    Bool   0.0  false"]]))
+    assert [x["path"] for x in two["rows"]] == ["Start", "Sayı"] and any("DB201" in w for w in two["warnings"])

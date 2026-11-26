@@ -102,7 +102,7 @@ Her makinenin PLC'si, o makinedeki **edge gateway** (HUBBOX içindeki Node-RED) 
 | 2 | IT | Sunucu → HUBBOX `:1880` ve HUBBOX → sunucu `:1883` erişimi |
 | 3 | **Edge cihazları** | **Edge ekle**: kod (ör. `hubbox-mekanik`), ad, Node-RED adresi → **Kontrol** ile uyumluluğu doğrula |
 | 4 | **PLC konfigüratörü** | Alan → hat → **makine** ekle; **edge**'i seç; PLC adresi (her HUBBOX'ın kendi izole ağı olduğu için hepsinde `192.168.10.1` olabilir), port 102, rack/slot `0/1` (S7-1200/1500) |
-| 5 | Tag'ler | **TIA'dan içe aktar** (DB tablosu .xlsx/.csv veya DB editöründen yapıştır) → satırları seç, ad ve rol ata. Aynı tip makinelerde **Başka makineden kopyala**. |
+| 5 | Tag'ler | **TIA'dan içe aktar** (DB'nin TIA'dan yazdırıldığı PDF, .xlsx/.csv tablo veya DB editöründen yapıştır) → satırları seç, ad ve rol ata. Aynı tip makinelerde **Başka makineden kopyala**. |
 | 6 | Dağıtım | **Node-RED dağıtımı** kartında yalnızca değişen edge'ler listelenir → **Dağıt** |
 | 7 | Doğrulama | Canlı panelde makine durumu ve tag değerleri; **Tanımlar → Ürünler**'de bu makinenin ideal çevrim süreleri; **Vardiyalar** |
 
@@ -112,7 +112,7 @@ Her makinenin PLC'si, o makinedeki **edge gateway** (HUBBOX içindeki Node-RED) 
 - **Hurda kaynağı:** PLC'de hurda sayacı varsa *PLC*, yoksa *operatör girişi*.
 - `total_count` rolü zorunludur; sayaçlar DINT/DWORD/WORD olmalıdır. 16 bit (UInt/WORD) sayaçların 65.535 → 0 taşması kayıpsız hesaplanır.
 
-**İçe aktarma** TIA tablosundaki sütunları içeriğe göre tanır (ad, veri tipi, `892.1` biçiminde ofset); struct/dizi satırlarını ad öneki yapar (`MakinaIstasyonData[2].kosuBiti` → `DB200,X902.2`). Tipi boş bırakılmış bit satırları Bool varsayılır ve işaretlenir. String, LReal, 64 bit, Time/DTL tipleri şimdilik okunmaz.
+**İçe aktarma** TIA tablosundaki sütunları içeriğe göre tanır (ad, veri tipi, `892.1` biçiminde ofset); PDF'te sütunları tablo başlığından, struct hiyerarşisini girintiden okur; struct/dizi satırlarını ad öneki yapar (`MakinaIstasyonData[2].kosuBiti` → `DB200,X902.2`). Tipi boş bırakılmış bit satırları Bool varsayılır ve işaretlenir. String, LReal, 64 bit, Time/DTL tipleri şimdilik okunmaz.
 
 **PLC tarafı (TIA Portal, S7-1200/1500):**
 - Okunacak DB'lerin özelliklerinde **"Optimized block access" kapalı** olmalı (DB editöründe "Offset" sütunu görünür).

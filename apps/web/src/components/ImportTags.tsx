@@ -1,4 +1,4 @@
-// TIA Portal DB tablosundan tag içe aktarma sihirbazı: dosya/yapıştır → satır seç, ad ve rol ata → tag listesine ekle.
+// TIA Portal DB tablosundan tag içe aktarma sihirbazı: dosya (xlsx/csv/yazdırılmış pdf)/yapıştır → satır seç, ad ve rol ata → tag listesine ekle.
 import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle, FileSpreadsheet, Lightbulb } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -112,7 +112,7 @@ export function ImportTagsDialog({ open, onClose, onImport, existing }: { open: 
       }>
       <div className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
-          <Segmented label="Kaynak" value={source} onChange={setSource} options={[{ value: "file", label: "Excel / CSV dosyası" }, { value: "paste", label: "DB editöründen yapıştır" }]} />
+          <Segmented label="Kaynak" value={source} onChange={setSource} options={[{ value: "file", label: "Dosya (PDF, Excel, CSV)" }, { value: "paste", label: "DB editöründen yapıştır" }]} />
           <div className="w-28">
             <Field label="DB numarası" hint="boşsa dosyadan">{(id) => <Input id={id} inputMode="numeric" value={db} onChange={(e) => setDb(e.target.value.replace(/\D/g, ""))} placeholder="200" />}</Field>
           </div>
@@ -120,8 +120,8 @@ export function ImportTagsDialog({ open, onClose, onImport, existing }: { open: 
         {source === "file" ? (
           <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-line p-4 hover:bg-surface-2">
             <FileSpreadsheet className="size-6 text-muted" aria-hidden />
-            <span className="flex-1 text-ink-2">{file ? file.name : "TIA'dan dışa aktarılmış DB tablosunu seçin (.xlsx veya .csv; ad, veri tipi ve ofset sütunları)"}</span>
-            <input type="file" accept=".xlsx,.xlsm,.csv,.txt" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <span className="flex-1 text-ink-2">{file ? file.name : "DB'nin TIA'dan yazdırıldığı PDF'i (Print → PDF) veya dışa aktarılmış tabloyu (.xlsx, .csv) seçin"}</span>
+            <input type="file" accept=".pdf,.xlsx,.xlsm,.csv,.txt" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
         ) : (
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder="TIA Portal'da DB'yi açın → satırları seçip Ctrl+C → buraya yapıştırın"

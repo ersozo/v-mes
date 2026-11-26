@@ -1,4 +1,4 @@
-"""TIA Portal DB tablosundan (Excel dışa aktarımı veya DB editöründen kopyala-yapıştır) tag adayları çıkarır.
+"""TIA Portal DB tablosundan (Excel dışa aktarımı, DB editöründen kopyala-yapıştır veya yazdırılmış PDF) tag adayları çıkarır.
 
 Sütun düzeni dosyadan dosyaya değiştiği için sütunlar başlık adına değil İÇERİĞE göre tanınır:
     ofset   : "892.1" biçimi (optimize edilmemiş DB'de TIA'nın gösterdiği bayt.bit)
@@ -112,12 +112,11 @@ def _classify(cells: list[str]) -> tuple[str | None, str | None, str | None]:
     return name, type_cell, offset
 
 
-def parse_rows(rows: list[list[object]], db_number: int | None = None) -> dict:
-    warnings: list[str] = []
+def _entries_from_rows(rows: list[list[object]]) -> tuple[list[tuple[int, str, str | None, str]], int | None]:
+    """Tablo satırları (Excel/CSV/yapıştırma) → (satır no, TIA yolu, tip, ofset) + dosyada bulunan DB numarası."""
     detected_db = None
-    out: list[ImportRow] = []
+    entries: list[tuple[int, str, str | None, str]] = []
     prefix: str | None = None
-
     for i, raw in enumerate(rows[:MAX_ROWS], start=1):
         cells = [str(c).strip() for c in raw if c is not None and str(c).strip() != ""]
         if not cells:
@@ -129,20 +128,35 @@ def parse_rows(rows: list[list[object]], db_number: int | None = None) -> dict:
         name, tia_type, offset = _classify(cells)
         if not name or not offset:
             continue   # başlık / boş / açıklama satırı
-        lt = (tia_type or "").lower()
-
-        if lt == "struct":
+        if (tia_type or "").lower() == "struct":
             prefix = name
             continue
+        path = f"{prefix}.{name}" if prefix and not name.startswith(prefix) and not _ARRAY_RE.match(tia_type or "") else name
+        entries.append((i, path, tia_type, offset))
+    return entries, detected_db
+
+
+def parse_rows(rows: list[list[object]], db_number: int | None = None) -> dict:
+    entries, detected_db = _entries_from_rows(rows)
+    warnings = [f"İlk {MAX_ROWS} satır işlendi"] if len(rows) > MAX_ROWS else []
+    return parse_entries(entries, db_number, detected_db, warnings)
+
+
+def parse_entries(entries: list[tuple[int, str, str | None, str]], db_number: int | None, detected_db: int | None,
+                  warnings: list[str] | None = None) -> dict:
+    """(satır no, TIA yolu, TIA tipi, ofset) listesinden tag önerileri. Struct satırları burada beklenmez."""
+    warnings = list(warnings or [])
+    out: list[ImportRow] = []
+    for i, path, tia_type, offset in entries:
+        lt = (tia_type or "").lower()
         if _ARRAY_RE.match(tia_type or ""):
             elem = _ARRAY_RE.match(tia_type or "").group(1).strip().lower()  # type: ignore[union-attr]
             if elem == "struct":
                 continue   # elemanları ayrı Struct satırları olarak gelir
-            out.append(ImportRow(i, name, suggest_name(name), tia_type, offset, None, False,
+            out.append(ImportRow(i, path, suggest_name(path), tia_type, offset, None, False,
                                  "Dizi: elemanları ayrı satırlar olarak dışa aktarın"))
             continue
 
-        path = f"{prefix}.{name}" if prefix and not name.startswith(prefix) else name
         byte, bit = (int(x) for x in _OFFSET_RE.match(offset).groups())  # type: ignore[union-attr]
         note = None
         if not tia_type:
@@ -170,8 +184,6 @@ def parse_rows(rows: list[list[object]], db_number: int | None = None) -> dict:
                              note or (None if db else "DB numarası bulunamadı — içe aktarma ekranında girin"),
                              role, _suggest_station(path, role)))
 
-    if len(rows) > MAX_ROWS:
-        warnings.append(f"İlk {MAX_ROWS} satır işlendi")
     if not (db_number or detected_db):
         warnings.append("DB numarası dosyada bulunamadı; elle girin")
     names = [r.name for r in out]
@@ -203,3 +215,150 @@ def read_text(text: str) -> list[list[object]]:
     sample = text[:2000]
     delim = "\t" if "\t" in sample else ";" if sample.count(";") >= sample.count(",") else ","
     return [list(r) for r in csv.reader(io.StringIO(text), delimiter=delim)][: MAX_ROWS + 1]
+
+
+# --- TIA Portal "Print → PDF" çıktısı -------------------------------------------------------------------------------
+# TIA, DB'yi CSV/Excel olarak dışa aktaramıyor ama yazdırıp PDF'e kaydedebiliyor. pypdf'in "layout" çıkarımı sayfadaki
+# yatay konumları korur: sütunlar başlık satırındaki "Name / Data type / Offset / Start value" konumlarından, struct
+# hiyerarşisi ad sütunundaki girintiden çıkarılır.
+
+MAX_PDF_PAGES = 200
+# Başlık etiketleri TIA arayüz diline göre değişir (İngilizce, Almanca)
+_PDF_LABELS = [
+    {"name": "Name", "type": "Data type", "offset": "Offset", "start": "Start value"},
+    {"name": "Name", "type": "Datentyp", "offset": "Offset", "start": "Startwert"},
+]
+_PDF_TITLE_DB_RE = re.compile(r"\[DB\s?(\d{1,5})\]")
+_PDF_SECTIONS = {"static", "input", "output", "inout", "temp", "constant", "return"}
+_COLUMN_SLACK = 3                                  # PDF→metin dönüşümünde sütun başı birkaç karakter sola kayabilir
+_SEGMENT_RE = re.compile(r"\S+(?: \S+)*")          # tek boşlukla ayrılmış kelimeler aynı hücredir
+_TRAILING_OFFSET_RE = re.compile(r"^(.*\S)\s+(\d{1,5}\.[0-7])$")
+
+
+def _pdf_columns(line: str) -> tuple[dict[str, int] | None, bool]:
+    """Başlık satırıysa (sütun konumları, True); ofset sütunu olmayan başlıksa (None, True); değilse (None, False)."""
+    for labels in _PDF_LABELS:
+        m = re.match(rf"^\s*{labels['name']}\s{{2,}}{labels['type']}\b", line)
+        if not m:
+            continue
+        found = {k: line.find(v, m.start()) for k, v in labels.items()}
+        if found["offset"] < 0:
+            return None, True
+        return {k: v for k, v in found.items() if v >= 0}, True
+    return None, False
+
+
+def _pdf_cells(line: str, cols: dict[str, int]) -> tuple[str, int, str, str] | None:
+    """Bir tablo satırı → (ad, ad girintisi, tip, ofset).
+
+    TIA hücre metnini sütunun sol kenarından başlatır: hücre, başlığı hücrenin başlangıcından (küçük kayma payıyla)
+    önce başlayan en sağdaki sütuna aittir. Ad sütunundaki girinti struct derinliğini verir.
+    """
+    order = sorted(cols.items(), key=lambda kv: kv[1])
+    cells: dict[str, str] = {}
+    indent = None
+    for m in _SEGMENT_RE.finditer(line):
+        col = order[0][0]
+        for c, pos in order:
+            if pos <= m.start() + _COLUMN_SLACK:
+                col = c
+        if col == "name" and indent is None:
+            indent = m.start()
+        cells[col] = f'{cells[col]} {m.group(0)}' if col in cells else m.group(0)
+    name, typ, off = cells.get("name"), cells.get("type", ""), cells.get("offset", "")
+    if not off and (m2 := _TRAILING_OFFSET_RE.match(typ)):   # uzun tip ("Array[0..10] of Struct") ofsete dayanmış
+        typ, off = m2.group(1), m2.group(2)
+    if not name or indent is None:
+        return None
+    return name, indent, typ, off
+
+
+def pdf_pages(data: bytes) -> list[str]:
+    """PDF sayfalarının yerleşimi korunmuş metni (en fazla MAX_PDF_PAGES + 1 sayfa; fazlası uyarı için)."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(data))
+    return [p.extract_text(extraction_mode="layout") for p in reader.pages[: MAX_PDF_PAGES + 1]]
+
+
+def parse_pdf_layout(pages: list[str]) -> tuple[list[tuple[int, str, str | None, str]], int | None, list[str]]:
+    """TIA'dan yazdırılmış DB'nin sayfa metinleri → (satır no, TIA yolu, tip, ofset) listesi, DB numarası, uyarılar."""
+    warnings: list[str] = []
+    if len(pages) > MAX_PDF_PAGES:
+        warnings.append(f"İlk {MAX_PDF_PAGES} sayfa işlendi")
+    db: int | None = None
+    other_dbs: set[int] = set()
+    entries: list[tuple[int, str, str | None, str]] = []
+    stack: list[tuple[int, str]] = []          # (girinti, yol) — açık struct/dizi/UDT satırları
+    cols: dict[str, int] | None = None
+    headers = optimized = 0
+    line_no = 0
+    stop = False
+    for page in pages[:MAX_PDF_PAGES]:
+        cols = None                             # her sayfada başlık yeniden basılır; konumlar sayfaya göre okunur
+        for line in page.splitlines():
+            line_no += 1
+            if m := _PDF_TITLE_DB_RE.search(line):
+                n = int(m.group(1))
+                if db is None:
+                    db = n
+                elif n != db:
+                    other_dbs.add(n)
+                    stop = True
+                    break
+            found, is_header = _pdf_columns(line)
+            if is_header:
+                cols = found
+                headers += 1
+                optimized += found is None
+                continue
+            if cols is None or not line.strip():
+                continue
+            parsed = _pdf_cells(line, cols)
+            if parsed is None:
+                continue
+            name, indent, typ, off = parsed
+            if not off and not typ:
+                if name.lower() in _PDF_SECTIONS:
+                    stack = []
+                continue                        # başlığın devamı, bölüm adı, açıklama satırı
+            if not _OFFSET_RE.match(off):
+                continue
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            parent = stack[-1][1] if stack else None
+            if parent is None:
+                path = name
+            elif name.startswith(parent.rsplit(".", 1)[-1] + "["):    # dizi elemanı: Data → Data[1]
+                path = f"{parent.rsplit('.', 1)[0]}.{name}" if "." in parent else name
+            else:
+                path = f"{parent}.{name}"
+            lt = typ.lower()
+            array = _ARRAY_RE.match(typ)
+            if lt == "struct" or typ.startswith('"') or (array and array.group(1).strip().lower() == "struct"):
+                stack.append((indent, path))    # alt satırları gelirse bu yolun altına yazılır
+                if lt == "struct" or typ.startswith('"'):
+                    continue
+            elif array:
+                stack.append((indent, path))
+            entries.append((line_no, path, typ or None, off))
+        if stop:
+            break
+    # Elemanları ayrıca listelenmiş temel tip dizisinin kendisini çıkar ("elemanları ayrı aktarın" notu yanıltıcı olur)
+    paths = [e[1] for e in entries]
+    entries = [e for e in entries if not (_ARRAY_RE.match(e[2] or "") and any(p.startswith(e[1] + "[") for p in paths))]
+    if not headers:
+        warnings.append("PDF'te DB tablosu başlığı (Name / Data type / Offset) bulunamadı. DB'yi TIA'da açıp "
+                        "Print ile PDF'e kaydettiğinizden emin olun; arayüz dili İngilizce veya Almanca olmalı.")
+    elif optimized == headers:
+        warnings.append("PDF'teki tabloda Offset sütunu yok: DB optimize edilmiş. TIA'da DB → Properties → Attributes → "
+                        "\"Optimized block access\" kapatılıp derlenmeli.")
+    if other_dbs:
+        warnings.append(f"PDF birden fazla DB içeriyor; yalnızca DB{db} okundu (diğerleri: "
+                        + ", ".join(f"DB{n}" for n in sorted(other_dbs)) + "). Her DB'yi ayrı PDF olarak yazdırın.")
+    return entries, db, warnings
+
+
+def parse_pdf(data: bytes, db_number: int | None = None) -> dict:
+    entries, detected_db, warnings = parse_pdf_layout(pdf_pages(data))
+    return parse_entries(entries, db_number, detected_db, warnings)

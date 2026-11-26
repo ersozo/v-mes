@@ -54,7 +54,7 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 
 > **Mevcut DB optimize edilmişse:** mevcut bloklara dokunmadan, yalnızca MES'in okuyacağı optimize edilmemiş ayrı bir DB (ör. `DB100 "MES_Interface"`) oluşturulup ilgili değerler PLC programında buraya kopyalanabilir. PLC'ye yükleme gerektirir; otomasyon ekibiyle planlayın.
 
-**Dışa aktarma:** İçe aktarma için DB'nin ad / veri tipi / ofset bilgisini içeren bir tablo hazırlayın: DB'yi Excel'e aktarın **veya** DB editöründe satırları seçip kopyalayın (7. adımda yapıştırılabilir).
+**Dışa aktarma:** İçe aktarma için DB'nin ad / veri tipi / ofset bilgisi gerekir. En kolayı: DB'yi açın → **Print** → yazıcı olarak *Microsoft Print to PDF* → PDF kaydedin. Struct ve dizileri tablo içinde **açık (genişletilmiş)** bırakın; kapalı satırların alanları PDF'e basılmaz. Alternatif: DB editöründe satırları seçip kopyalayın (7. adımda yapıştırılabilir) veya tabloyu Excel/CSV olarak hazırlayın.
 
 ## 2. HUBBOX hazırlığı
 
@@ -129,8 +129,8 @@ Makine formu:
 
 **Tag'ler → TIA'dan içe aktar**
 
-1. **Excel / CSV dosyası** seçin veya **DB editöründen yapıştır** ile kopyaladığınız satırları yapıştırın. DB numarası dosyada yoksa elle girin.
-2. **Satırları oku**: sütunlar içeriğe göre tanınır (ad, veri tipi, `892.1` biçiminde ofset). Struct/dizi elemanları ad öneki olur (`MakinaIstasyonData[2].kosuBiti` → `DB200,X902.2`).
+1. **Dosya** seçin (TIA'dan yazdırılmış **PDF**, Excel veya CSV) ya da **DB editöründen yapıştır** ile kopyaladığınız satırları yapıştırın. DB numarası dosyada yoksa elle girin (PDF'te başlıktaki `[DB200]`'den okunur).
+2. **Satırları oku**: Excel/CSV/yapıştırmada sütunlar içeriğe göre tanınır (ad, veri tipi, `892.1` biçiminde ofset). PDF'te sütunlar tablo başlığından (*Name / Data type / Offset*; TIA dili İngilizce veya Almanca), struct hiyerarşisi addaki girintiden okunur. Struct/dizi elemanları ad öneki olur (`MakinaIstasyonData[2].kosuBiti` → `DB200,X902.2`). Bir PDF'te birden fazla DB varsa yalnızca ilki okunur.
 3. Okunmayan satırlar nedeniyle gösterilir (String, LReal, 64 bit, Time/DTL…). Tipi boş bırakılmış bit satırları Bool varsayılır ve **"doğrulayın"** notuyla işaretlenir.
 4. Almak istediğiniz satırları seçin; gerekirse **tag adını** kısaltın (ör. `ist7_sayac`), **rol** ve **birim** atayın. *Sayaç adayı*, *çalışıyor adayı* etiketleri yalnızca öneridir.
    - Toplam sayaç, hurda sayacı, çalışıyor bit'i ve durum kodu rolleri **yalnızca bir** tag'e atanabilir.
