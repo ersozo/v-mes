@@ -95,6 +95,21 @@ export interface Edge {
   machines: string[];
 }
 
+/** POST /api/plc/test — edge'in Node-RED'i üzerinden tek seferlik okuma */
+export interface PlcTestResult {
+  ok: boolean;
+  edge: string;
+  host: string;
+  port: number;
+  connected: boolean;
+  status: string | null;
+  duration_ms: number;
+  tags: { name: string; address: string; value: number | boolean | string | null; read: boolean }[];
+  errors: string[];
+  diagnosis: { code: string; message: string } | null;
+  cleanup_error: string | null;
+}
+
 export interface EdgeCheck {
   edge: string;
   url: string;

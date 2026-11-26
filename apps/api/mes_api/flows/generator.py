@@ -222,6 +222,31 @@ return {{ topic: {_js(topic)}, qos: 1, retain: true, payload }};
 """
 
 
+def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec) -> dict:
+    """node-red-contrib-s7 bağlantı düğümü (akış üretimi ve bağlantı testi aynı ayarları kullanır)."""
+    return {
+        "id": id_,
+        "type": "s7 endpoint",
+        "z": tab,
+        "name": name,
+        "transport": "iso-on-tcp",
+        "address": m.host,
+        "port": str(m.port),
+        "rack": str(m.rack),
+        "slot": str(m.slot),
+        "localtsaphi": "01",
+        "localtsaplo": "00",
+        "remotetsaphi": "01",
+        "remotetsaplo": "00",
+        "connmode": "rack-slot",
+        "adapter": "",
+        "busaddr": "2",
+        "cycletime": str(m.poll_ms),
+        "timeout": str(max(1500, min(m.poll_ms, 10000))),
+        "vartable": [{"addr": t.address, "name": t.name} for t in m.tags],
+    }
+
+
 def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_id: str) -> list[dict]:
     base = f"factory/{line.area_slug}/{line.slug}/{m.code}"
     y = 60 + row * 120
@@ -231,27 +256,7 @@ def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_
     status_id = node_id(tab, m.code, "status")
     status_fn_id = node_id(tab, m.code, "status-fn")
     return [
-        {
-            "id": endpoint_id,
-            "type": "s7 endpoint",
-            "z": tab,
-            "name": f"{m.code} @ {m.host}:{m.port}",
-            "transport": "iso-on-tcp",
-            "address": m.host,
-            "port": str(m.port),
-            "rack": str(m.rack),
-            "slot": str(m.slot),
-            "localtsaphi": "01",
-            "localtsaplo": "00",
-            "remotetsaphi": "01",
-            "remotetsaplo": "00",
-            "connmode": "rack-slot",
-            "adapter": "",
-            "busaddr": "2",
-            "cycletime": str(m.poll_ms),
-            "timeout": str(max(1500, min(m.poll_ms, 10000))),
-            "vartable": [{"addr": t.address, "name": t.name} for t in m.tags],
-        },
+        s7_endpoint(endpoint_id, tab, f"{m.code} @ {m.host}:{m.port}", m),
         {
             "id": s7in_id,
             "type": "s7 in",

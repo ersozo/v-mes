@@ -295,7 +295,7 @@ PLC'sine fabrika ağından erişilebilen makineler (yeni hatlar) HUBBOX olmadan,
 2. **Erişim testi:** `mes exec nodered nc -zv <PLC IP> 102` → "open".
 3. **Edge'i bir kez ekleyin:** **Edge cihazları → Edge ekle**, tür **Sunucu (doğrudan)**, kod ör. `sunucu`. Adres girilmez (sunucudaki Node-RED, `http://nodered:1880`); kimlik bilgileri `.env`'deki `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD`'dür. Kurulumda yalnızca bir tane olur.
 4. **Kontrol:** tüm maddeler ✓ ve son satır "… sunucu iç ağı) :1883 portuyla bağlanacak (mod: env, TLS: kapalı)". Bu edge broker'a Docker iç ağında bağlanır; CA dosyası ve `ntp-sync` gerekmez (sunucu saati kullanılır).
-5. Makineyi tanımlarken edge olarak **Sunucu (doğrudan)** seçin; PLC adresi fabrika ağındaki IP'dir.
+5. Makineyi tanımlarken edge olarak **Sunucu (doğrudan)** seçin; PLC adresi fabrika ağındaki IP'dir. Kaydetmeden önce **Bağlantıyı test et** ile okumayı doğrulayın (YENI-MAKINE-EKLEME.md §7).
 
 **Makineyi HUBBOX'tan doğrudan erişime taşıma:** PLC konfigüratöründe edge'i ve PLC adresini değiştirin, önce sunucu edge'ini, ardından eski HUBBOX'ı dağıtın. HUBBOX'ta hattın başka makinesi kalmadıysa sekmesi silinir. Aradaki kısa kesintide sayılan adetler `total_gap` olarak yazılır.
 

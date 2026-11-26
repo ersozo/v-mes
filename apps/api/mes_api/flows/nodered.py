@@ -15,6 +15,11 @@ class FlowConflictError(NodeRedError):
     """Akış, okunduktan sonra başka biri tarafından değiştirildi (rev uyuşmazlığı)."""
 
 
+# Deploy, değişen sekmeleri durdurmayı bekler. Bağlanmaya çalışan bir S7 düğümü Node-RED'in kapanma
+# zaman aşımı (15 sn) dolana kadar kapanmaz; istemci bundan uzun beklemeli (sahada ve testte görüldü).
+DEPLOY_TIMEOUT_SECONDS = 60
+
+
 class NodeRedAdmin:
     def __init__(self, settings: NodeRedSettings, client: httpx.Client | None = None) -> None:
         self._s = settings
@@ -80,6 +85,7 @@ class NodeRedAdmin:
                 "Node-RED-API-Version": "v2",
                 "Node-RED-Deployment-Type": "flows",
             },
+            timeout=DEPLOY_TIMEOUT_SECONDS,
         )
         if r.status_code == 409:
             raise FlowConflictError("Node-RED akışı bu sırada değiştirildi; önizlemeyi yenileyip tekrar deneyin")
@@ -98,3 +104,14 @@ class NodeRedAdmin:
         if r.status_code != 200:
             raise NodeRedError(f"Yüklü düğümler okunamadı (HTTP {r.status_code})")
         return r.json()
+
+    def get_flow_context(self, flow_id: str) -> dict:
+        """Bir sekmenin flow context'i (bellek deposu): {anahtar: {"msg": <kodlanmış değer>, "format": ...}}."""
+        r = self._client.get(f"/context/flow/{flow_id}", headers=self._auth_headers())
+        if r.status_code == 404:
+            return {}
+        if r.status_code != 200:
+            raise NodeRedError(f"Akış context'i okunamadı (HTTP {r.status_code})")
+        body = r.json()
+        # Birden çok context deposu tanımlıysa yanıt depo adına göre gruplanır; varsayılan "memory"
+        return body.get("memory", body) if isinstance(body, dict) else {}

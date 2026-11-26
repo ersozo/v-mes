@@ -136,7 +136,14 @@ Makine formu:
    - Toplam sayaç, hurda sayacı, çalışıyor bit'i ve durum kodu rolleri **yalnızca bir** tag'e atanabilir.
    - **İstasyon** sütunu: dizi elemanındaki koşu bitleri (`MakinaIstasyonData[n].kosuBiti`) otomatik olarak *n* numarasıyla gelir. Bkz. aşağıdaki *İstasyon (darboğaz) analizi*.
 5. **Aktar** → tag tablosuna eklenir; doğrulama anında çalışır (adres sözdizimi, rol–tip uyumu, zorunlu roller, aynı belleği okuyan tag uyarıları).
-6. **Kaydet**.
+6. **Bağlantıyı test et** (kaydetmeden de çalışır): seçilen edge'in Node-RED'i PLC'yi formdaki ayarlarla bir kez okur ve her tag'in değerini gösterir. Değerleri TIA'daki canlı değerlerle karşılaştırın (ör. sayaç, çalışıyor bit'i). Edge'e birkaç saniyeliğine geçici bir test sekmesi dağıtılır; diğer makinelerin okuması kesilmez. PLC'ye ulaşılamıyorsa test ~30 sn sürer. Hata çıkarsa teşhis satırı nedeni söyler:
+   | Teşhis | Ne yapılmalı |
+   |---|---|
+   | Bağlanılamadı (zaman aşımı) | IP, ağ erişimi; doğrudan erişimde sunucu → PLC TCP 102 kuralı (IT); HUBBOX'ta makine ağı |
+   | Bağlantı reddedildi | IP'de S7 servisi yok veya port farklı |
+   | Okumaya izin vermedi | CPU'da "Permit access with PUT/GET" ve erişim koruması |
+   | Geçersiz adres / DB bulunamadı | Adres DB boyutunda mı, DB numarası doğru mu, DB'de "Optimized block access" kapalı mı (ilk hatalı tag adıyla gösterilir) |
+7. **Kaydet**.
 
 ### İstasyon (darboğaz) analizi
 

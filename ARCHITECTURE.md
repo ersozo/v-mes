@@ -194,7 +194,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 ### 7.1. İş Akışı
 1. **Kayıt/Güncelleme:** Web arayüzü (Zero-Code PLC konfigüratörü) veya REST API ile makine, bağlantı ve tag bilgileri girilir. API adres sözdizimini ve zorunlu rolleri doğrular.
 2. **Doğrulama:** `POST /api/machines/{id}/plc/validate` kaydetmeden doğrular (adres sözdizimi, rol-tip uyumu, zorunlu roller, çakışan adres uyarıları); konfigüratördeki anlık geri bildirim içindir. Adresler kanonik biçimde saklanır (`db1,di4` → `DB1,DINT4`).
-   - **Bağlantı testi** (`POST /api/machines/{id}/plc/test`, Node-RED üzerinden tek seferlik okuma) fiziksel test PLC'si hazır olduğunda, son aşamada eklenecektir.
+   - **Bağlantı testi** (`POST /api/plc/test`, gövde: formdaki PLC ayarları; kaydetmek gerekmez): edge'in Node-RED'i üzerinden tek seferlik okuma. Edge'e geçici bir `mes-test-{zaman}-{rastgele}` sekmesi dağıtılır (aynı `s7 endpoint` ayarları, 500 ms döngü, MQTT yok); değerler, S7 durumu ve hatalar (catch) sekmenin flow context'ine yazılır, API bunları Admin API'den (`GET /context/flow/{sekme}`) okur ve sekmeyi kaldırır. Diğer sekmeler yeniden başlamaz. Teşhis: ulaşılamıyor (bağlantı zaman aşımı, ~10 sn), bağlantı reddedildi, yol yok, PUT/GET/erişim izni, geçersiz adres veya DB yok (ilk hatalı adres tag adıyla), veri tipi, istek zaman aşımı. Ulaşılamayan PLC'de test ~30 sn sürer: bağlanmaya çalışan sekmeyi durdurmak Node-RED'in kapanma zaman aşımını (15 sn) bekler; bu yüzden deploy istekleri 60 sn bekler. Aynı edge'de testler sırayla çalışır; yarıda kalan test sekmesi sonraki testte (2 dk'dan eskiyse) veya normal dağıtımda silinir.
 3. **Edge'ler:** Her makinenin PLC'si bir edge tarafından okunur (`dbo.edges`, atama `machine_plc_configs.edge_id`). İki tür vardır (`edges.kind`, §14.1): `hubbox` (eski makineler; makine başına bir HUBBOX gateway'i) ve `local` (sunucudaki compose Node-RED'i; PLC'yi fabrika ağından doğrudan okur, kurulumda en fazla bir tane). Edge'ler arayüzden kaydedilir (kod, ad, tür, HUBBOX'ta Node-RED adresi; kod ve tür değiştirilemez). Node-RED kimlik bilgileri türe göre `.env`'den gelir: HUBBOX'lar için ortak `EDGE_NODERED_USER/PASSWORD`, yerel edge için `NODERED_ADMIN_USER/PASSWORD`. Her edge için salt okunur **uyumluluk kontrolü** vardır (erişim, kimlik doğrulama, Node-RED ve `node-red-contrib-s7` sürümü, mevcut sekmeler/S7 bağlantıları).
 4. **Akış üretimi:** Her edge için ayrı üretilir: edge'e atanmış makineler hatlarına göre gruplanır ve her hat için bir Node-RED sekmesi (flow tab) üretilir; edge yalnızca kendi makinelerini okur. Sekme ID'leri deterministiktir (`mes-line-{line_id}`, `mes-edge-{edge_kodu}`), böylece yeniden üretimde aynı sekme güncellenir. MQTT bağlantısı edge türünden gelir: HUBBOX'ta ortam değişkenleri yönetilemediği için bilgiler akışa yazılır (`inline`, `FLOW_MQTT_*`, TLS 8883; şifre Node-RED credential deposunda, değişikliği HMAC parmak iziyle farkta görünür). Yerel edge Node-RED'in kendi ortam değişkenlerini kullanır (`env`, Docker iç ağında 1883, TLS yok). Bir türün ayarı eksikse yalnızca o türdeki edge'lerin planı/kontrolü hata verir.
    - Makine başına: `s7 endpoint` (config), `s7 in` (tüm değişkenler, `poll_ms`), normalizasyon `function` (payload sözleşmesini üretir), `mqtt out`.
@@ -289,7 +289,7 @@ CRUD   /api/work-patterns?site_id       (başlamış planda kullanılan düzenin
 GET    /api/line-plans?from&to&site_id&line_id    POST /api/line-plans/apply (hatlar × aralık → düzen; kesişen kayıtlar bölünür)
 PUT    /api/products/{id}/rates         GET/PATCH /api/settings
 GET    /api/auth/me                     /api/docs (OpenAPI)
-GET/PUT /api/machines/{id}/plc          POST /api/machines/{id}/plc/validate   (POST .../plc/test → aşama 7)
+GET/PUT /api/machines/{id}/plc          POST /api/machines/{id}/plc/validate   POST /api/plc/test (bağlantı testi, §7.1)
 GET    /api/machines/{id}/usage         DELETE /api/machines/{id} (geçmişi veya iş emri varsa 409 → pasifleştirin)
 DELETE /api/machines/{id}?purge=true&confirm_code=<kod>   (yalnızca admin: hatalı yaratılmış makineyi bütün verisiyle siler;
                                         makine ≥ 60 sn önce pasifleştirilmiş olmalı — ingestion yazmayı bıraksın)
@@ -420,7 +420,7 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 
-> **Durum (2026-11-26):** Edge türleri, türe göre MQTT/kimlik ayarları, arayüz ve dokümanlar uygulandı (V008); §1, §7.1 ve §8 güncellendi. **Kalanlar:** PLC bağlantı testi uç noktası ve sahada pilot.
+> **Durum (2026-11-26):** Edge türleri, türe göre MQTT/kimlik ayarları, arayüz ve dokümanlar uygulandı (V008); PLC bağlantı testi uygulandı (§7.1); §1, §7.1 ve §8 güncellendi. **Kalan:** sahada pilot (PUT/GET kapalı teşhisi gerçek PLC'de doğrulanmalı; simülatör bunu taklit etmiyor).
 
 **Karar (2026-11-25):** Yeni makine ve hatlarda PLC'lere fabrika ağından doğrudan erişilebiliyor; eski makineler ise HUBBOX arkasında kalıyor. Bu yüzden iki yol **aynı kurulumda birlikte** kullanılır. Hangi yolun kullanılacağı makine bazında seçilir, çünkü atama zaten `machine_plc_configs.edge_id` ile yapılıyor.
 
@@ -458,7 +458,7 @@ Değerlendirilen diğer seçenekler:
 #### Akış üretimi ve deploy
 - Akış üreteci `MqttOptions`'ı edge başına kurar: `local` için `mode=env, tls=false`, `hubbox` için bugünkü `FLOW_MQTT_*` ayarları. Sekme ve düğüm yapısı iki türde aynıdır.
 - **Makineyi edge'ler arasında taşımak:** Konfigüratörde makinenin edge'i değiştirilir, ardından iki edge de deploy edilir. Eski edge'de hattın başka makinesi kalmadıysa o hattın sekmesi silinir; kaldıysa sekme yeniden üretilir. Yeni edge'de sekme eklenir. Aynı hattaki makineler farklı edge'lerde olabilir, çünkü her edge'de hat sekmesi yalnızca o edge'in makinelerini içerir. Taşıma sırasında PLC kısa süre iki edge'den okunabilir veya hiç okunmayabilir: önce yeni edge, sonra eski edge deploy edilir; sayaç farkı ve boşluk (`*_gap`) mantığı bu durumu karşılar. Bu senaryo test edilmelidir.
-- **PLC bağlantı testi** (`POST /api/machines/{id}/plc/test`, §7.1'de ertelenmişti) bu aşamada eklenir. Doğrudan erişimde kurulumun ilk adımı budur: edge türünden bağımsız olarak Node-RED üzerinden tek seferlik okuma yapılır, ulaşılamama, PUT/GET kapalı veya adres hatası ayrı ayrı raporlanır.
+- **PLC bağlantı testi** (`POST /api/plc/test`, ayrıntı §7.1) bu aşamada eklendi. Doğrudan erişimde kurulumun ilk adımı budur: edge türünden bağımsız olarak Node-RED üzerinden tek seferlik okuma yapılır, ulaşılamama, PUT/GET kapalı veya adres hatası ayrı ayrı raporlanır.
 
 #### Arayüz
 - **Edge formu:** Tür seçimi eklenir. `local` seçilince URL sabittir ve gizlenir; zaten bir `local` edge varsa bu seçenek devre dışı kalır.

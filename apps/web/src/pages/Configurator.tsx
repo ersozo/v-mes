@@ -1,6 +1,6 @@
 // PLC konfigüratörü (Zero-Code): hiyerarşi ağacı, makine + tag düzenleme (anlık doğrulama), Node-RED önizleme/deploy.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, LayoutGrid, Plus, Rocket, Rows3, Settings2, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, LayoutGrid, PlugZap, Plus, Rocket, Rows3, Settings2, Trash2, XCircle } from "lucide-react";
 import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
@@ -8,7 +8,7 @@ import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { dateTime, num } from "../lib/format";
 import { EDGE_KIND_LABEL } from "../lib/types";
-import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, MachineUsage, PlcConfig, Site, Tag, TagRole } from "../lib/types";
+import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, MachineUsage, PlcConfig, PlcTestResult, Site, Tag, TagRole } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
 type Sel = { kind: "site" | "area" | "line" | "machine"; id: number | null; parent?: number };
@@ -486,6 +486,7 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
             Başka makineden kopyala
           </Button>
         </div>
+        <PlcTestPanel plc={plc} edges={edges.data ?? []} />
         <ImportTagsDialog open={importOpen} onClose={() => setImportOpen(false)} existing={plc.tags}
           onImport={(tags, mode) => setPlc({ ...plc, tags: mode === "replace" ? tags : [...plc.tags.filter((t) => t.name || t.address), ...tags] })} />
         <CopyTagsDialog open={copyOpen} onClose={() => setCopyOpen(false)} excludeId={id} data={data}
@@ -498,6 +499,77 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
         )}
       </div>
     </FormCard>
+  );
+}
+
+/**
+ * PLC bağlantı testi: formdaki (kaydedilmemiş olabilir) ayarlarla edge'in Node-RED'i üzerinden tek seferlik okuma.
+ * Edge'e birkaç saniyeliğine geçici bir test sekmesi dağıtılır; diğer hatların okuması kesilmez.
+ */
+function PlcTestPanel({ plc, edges }: { plc: PlcConfig; edges: Edge[] }) {
+  const [tested, setTested] = useState<string | null>(null);
+  const key = JSON.stringify({ e: plc.edge_id, h: plc.host, p: plc.port, r: plc.rack, s: plc.slot, t: plc.tags.map((t) => [t.name, t.address]) });
+  const test = useMutation({
+    mutationFn: () => api<PlcTestResult>("/api/plc/test", { method: "POST", json: plc }),
+    onMutate: () => setTested(key),
+  });
+  const edge = edges.find((e) => e.id === plc.edge_id);
+  const r = test.data;
+  // REAL: TIA gibi 7 anlamlı basamak (float32 gürültüsü gizlenir); tam sayılar olduğu gibi
+  const value = (v: PlcTestResult["tags"][number]["value"]) =>
+    typeof v === "boolean" ? (v ? "1 (true)" : "0 (false)") : typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(7))) : String(v);
+  return (
+    <div className="mt-4 rounded-lg border border-line p-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button size="sm" icon={<PlugZap className="size-4" />} loading={test.isPending} disabled={!plc.edge_id || !plc.host.trim()} onClick={() => test.mutate()}>
+          Bağlantıyı test et
+        </Button>
+        <span className="text-[12px] text-muted">
+          {test.isPending
+            ? "Edge'e geçici test sekmesi dağıtıldı, PLC okunuyor… (PLC'ye ulaşılamıyorsa ~30 sn sürebilir)"
+            : !plc.edge_id || !plc.host.trim()
+              ? "Test için edge ve PLC adresini girin."
+              : `${edge ? edge.name : "Edge"} üzerinden formdaki ayarlarla tek seferlik okuma yapılır (kaydetmek gerekmez).`}
+        </span>
+      </div>
+      {test.error && <div className="mt-3"><ErrorBox error={test.error} /></div>}
+      {r && !test.isPending && (
+        <div className="mt-3 space-y-2 text-[13px]">
+          <p className={cn("flex items-center gap-2 font-medium", r.ok ? "text-success" : "text-danger")}>
+            {r.ok ? <CheckCircle2 className="size-4" /> : <XCircle className="size-4" />}
+            {r.ok ? `PLC okundu (${r.host}:${r.port}, ${(r.duration_ms / 1000).toFixed(1)} sn)` : `PLC okunamadı (${r.host}:${r.port})`}
+            {tested !== key && <span className="font-normal text-muted">· test sonrası ayarlar değişti</span>}
+          </p>
+          {r.diagnosis && <p className="text-ink-2">{r.diagnosis.message}</p>}
+          {r.tags.some((t) => t.read) && (
+            <Table>
+              <thead><tr><th>Tag</th><th>Adres</th><th>Okunan değer</th></tr></thead>
+              <tbody>
+                {r.tags.map((t) => (
+                  <tr key={t.name}>
+                    <td>{t.name}</td>
+                    <td className="font-mono">{t.address}</td>
+                    <td className="tabular font-mono">{t.read ? value(t.value) : <span className="text-danger">okunamadı</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+          {r.errors.length > 0 && (
+            <details className="text-[12px] text-muted">
+              <summary className="cursor-pointer">Node-RED hata mesajları ({r.errors.length})</summary>
+              <ul className="mt-1 space-y-0.5 font-mono">{r.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+            </details>
+          )}
+          {r.cleanup_error && (
+            <p className="flex gap-2 text-[12px] text-[var(--status-serious)]">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              Test sekmesi edge'den kaldırılamadı ({r.cleanup_error}). Sonraki dağıtımda veya testte otomatik silinir.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -624,7 +696,7 @@ function DeployPanel() {
       void qc.invalidateQueries({ queryKey: ["deployments"] });
     },
   });
-  const label = (tab: string) => tab.replace("mes-line-", "hat #").replace(/^mes-edge-.*/, "heartbeat");
+  const label = (tab: string) => tab.replace("mes-line-", "hat #").replace(/^mes-edge-.*/, "heartbeat").replace(/^mes-test-.*/, "bağlantı testi");
   const edges = preview.data?.edges ?? [];
   const changed = edges.filter((e) => e.diff?.has_changes).length;
   const resultFor = (code: string) => deploy.data?.results.find((r) => r.code === code);

@@ -90,6 +90,20 @@ test.describe("konfigüratör", () => {
     await expect(page.getByText("Geçerli")).toBeVisible();
   });
 
+  test("PLC bağlantı testi edge üzerinden simülatörü okur, hatalı adresi teşhis eder", async ({ page }) => {
+    await login(page);
+    await page.goto("/configurator");
+    await page.getByRole("button", { name: "cnc-01" }).click();
+    await page.getByRole("button", { name: "Bağlantıyı test et" }).click();
+    await expect(page.getByText(/PLC okundu \(simulator:\d+/)).toBeVisible({ timeout: 30_000 });
+    const result = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Okunan değer" }) });
+    await expect(result.getByRole("row").filter({ hasText: "total_count" }).getByRole("cell").nth(2)).toHaveText(/^\d+$/);
+    // Kaydetmeden, DB sınırının dışındaki adresle: okuma düşer ve tag adıyla teşhis edilir
+    await page.getByLabel("Adres").first().fill("DB1,DINT60000");
+    await page.getByRole("button", { name: "Bağlantıyı test et" }).click();
+    await expect(page.getByText(/Geçersiz adres \(DB1, bayt 60000: total_count\)/)).toBeVisible({ timeout: 30_000 });
+  });
+
   test("Node-RED dağıtım durumu görünür", async ({ page }) => {
     await login(page);
     await page.goto("/configurator");
