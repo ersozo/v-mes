@@ -350,9 +350,11 @@ Yeniden başlatma sırasında edge'ler MQTT'ye bağlanamaz; Node-RED yeniden ba�
 ```bash
 cd /opt/v-mes
 git pull
+mes run --rm --build db-migrate   # önce veritabanı: yeni kod yeni kolonları bekler
 mes up -d --build
-mes run --rm db-migrate
 ```
+
+Sıra önemlidir: önce `up` yapılırsa yeni API, migration bitene kadar henüz olmayan kolonları sorgular ve ilgili sayfalar hata verir. Migration çıktısında yeni dosyalar `uygulanıyor: V0xx__….sql` ve sonunda `tamamlandı` görünmelidir. Migration öncesi yedek önerilir (`sudo ./scripts/backup.sh`).
 
 ### 8.1 Aşama 8'e geçiş: boş veritabanıyla yeniden kurulum (bir kez)
 
