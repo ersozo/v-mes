@@ -18,6 +18,7 @@ class EdgeRow:
     name: str
     nodered_url: str
     is_active: bool
+    kind: str = "hubbox"   # hubbox | local (ARCHITECTURE §14.1)
 
 
 _QUERY = """
@@ -36,7 +37,7 @@ ORDER BY l.id, m.code
 
 
 def load_edges(conn: pymssql.Connection, active_only: bool = True) -> list[EdgeRow]:
-    rows = fetch_all(conn, "SELECT id, code, name, nodered_url, is_active FROM dbo.edges"
+    rows = fetch_all(conn, "SELECT id, code, name, nodered_url, is_active, kind FROM dbo.edges"
                      + (" WHERE is_active = 1" if active_only else "") + " ORDER BY code")
     return [EdgeRow(**r) for r in rows]
 

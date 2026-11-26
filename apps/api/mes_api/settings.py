@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 
@@ -32,6 +33,14 @@ class DbSettings:
         )
 
 
+EDGE_KINDS = ("hubbox", "local")
+
+
+def local_nodered_url() -> str:
+    """Yerel edge'in (sunucudaki compose Node-RED'i) Admin API adresi."""
+    return (os.environ.get("LOCAL_NODERED_URL") or "http://nodered:1880").rstrip("/")
+
+
 @dataclass(frozen=True)
 class NodeRedSettings:
     """Edge'deki Node-RED Admin API'si. Node-RED'de adminAuth kapalıysa kullanıcı/şifre boş bırakılabilir."""
@@ -44,12 +53,22 @@ class NodeRedSettings:
     verify_tls: bool = True
 
     @classmethod
-    def for_url(cls, url: str) -> NodeRedSettings:
-        """Edge'in adresi veritabanından; kimlik bilgileri tüm edge'ler için ortak (NODERED_ADMIN_*)."""
+    def for_edge(cls, kind: str, url: str) -> NodeRedSettings:
+        """Adres veritabanından; kimlik bilgileri edge türüne göre .env'den (veritabanına yazılmaz).
+
+        local  → compose Node-RED'inin NODERED_ADMIN_USER / NODERED_ADMIN_PASSWORD bilgileri
+        hubbox → tüm HUBBOX'lar için ortak EDGE_NODERED_USER / EDGE_NODERED_PASSWORD (+ EDGE_NODERED_TLS_VERIFY)
+        """
+        if kind == "local":
+            return cls(
+                url=url.rstrip("/"),
+                user=os.environ.get("NODERED_ADMIN_USER") or None,
+                password=os.environ.get("NODERED_ADMIN_PASSWORD") or None,
+            )
         return cls(
             url=url.rstrip("/"),
-            user=os.environ.get("NODERED_ADMIN_USER") or None,
-            password=os.environ.get("NODERED_ADMIN_PASSWORD") or None,
+            user=os.environ.get("EDGE_NODERED_USER") or None,
+            password=os.environ.get("EDGE_NODERED_PASSWORD") or None,
             verify_tls=(os.environ.get("EDGE_NODERED_TLS_VERIFY") or "true").lower() != "false",
         )
 
@@ -74,24 +93,35 @@ class AuthSettings:
         )
 
 
-def flow_mqtt_options():
-    """Üretilen akışlardaki edge → broker bağlantısı.
+def flow_mqtt_options(kind: str):
+    """Üretilen akışlardaki edge → broker bağlantısı; edge türünden gelir.
 
-    FLOW_MQTT_MODE=env (varsayılan; compose'daki Node-RED) veya inline (HUBBOX gibi harici edge):
-      FLOW_MQTT_HOST, FLOW_MQTT_USER, FLOW_MQTT_PASSWORD, FLOW_MQTT_CA_FILE (TLS'de edge'deki CA yolu)
-    FLOW_MQTT_TLS=true → varsayılan port 8883.
+    local  → env: host/kullanıcı/şifre compose Node-RED'inin ortam değişkenlerinden (${MQTT_HOST} = emqx),
+             Docker iç ağında 1883, TLS yok.
+    hubbox → inline: FLOW_MQTT_HOST, FLOW_MQTT_USER, FLOW_MQTT_PASSWORD, FLOW_MQTT_CA_FILE (edge'deki CA yolu)
+             akışa yazılır. FLOW_MQTT_TLS=true → varsayılan port 8883.
+    Ayar eksikse ValueError verir; yalnızca o edge'in planı/kontrolü hata gösterir.
     """
     from mes_api.flows.generator import MqttOptions
 
+    if kind == "local":
+        return MqttOptions(mode="env", tls=False, port=1883)
     # compose, tanımsız değişkenleri boş metin olarak geçirir → boş = tanımsız
     tls = (os.environ.get("FLOW_MQTT_TLS") or "false").lower() == "true"
     return MqttOptions(
         tls=tls,
         port=int(os.environ.get("FLOW_MQTT_PORT") or ("8883" if tls else "1883")),
-        mode=(os.environ.get("FLOW_MQTT_MODE") or "env").lower(),
+        mode="inline",
         host=os.environ.get("FLOW_MQTT_HOST") or None,
         user=os.environ.get("FLOW_MQTT_USER") or None,
         password=os.environ.get("FLOW_MQTT_PASSWORD") or None,
         ca_file=os.environ.get("FLOW_MQTT_CA_FILE") or None,
         secret=os.environ.get("JWT_SECRET") or None,
     )
+
+
+def warn_deprecated() -> None:
+    """Aşama 9'da kaldırılan ayarlar .env'de kaldıysa uyarır (davranışı değiştirmez)."""
+    if os.environ.get("FLOW_MQTT_MODE"):
+        logging.getLogger("mes_api").warning(
+            "FLOW_MQTT_MODE artık kullanılmıyor ve yok sayılıyor: MQTT modu edge türünden gelir (HUBBOX → inline, yerel → env)")

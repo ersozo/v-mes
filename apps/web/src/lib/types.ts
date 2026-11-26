@@ -77,10 +77,16 @@ export interface Line {
   is_standalone: boolean;
 }
 
+/** hubbox: makinenin yanındaki gateway; local: sunucudaki Node-RED, PLC'yi doğrudan okur (ARCHITECTURE §14.1) */
+export type EdgeKind = "hubbox" | "local";
+
+export const EDGE_KIND_LABEL: Record<EdgeKind, string> = { hubbox: "HUBBOX", local: "Sunucu (doğrudan)" };
+
 export interface Edge {
   id: number;
   code: string;
   name: string;
+  kind: EdgeKind;
   nodered_url: string;
   is_active: boolean;
   notes: string | null;
@@ -92,6 +98,7 @@ export interface Edge {
 export interface EdgeCheck {
   edge: string;
   url: string;
+  kind: EdgeKind;
   ok: boolean;
   items: { status: "ok" | "warn" | "error"; text: string }[];
   node_red_version?: string;
@@ -420,6 +427,7 @@ export interface EdgePlan {
   code: string;
   name: string;
   url: string;
+  kind: EdgeKind;
   machine_count: number;
   error: string | null;
   rev: string | null;

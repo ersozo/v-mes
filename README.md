@@ -138,7 +138,7 @@ cp .env.example .env
 - Tüm `ChangeMe_*` şifrelerini ve `NODERED_CREDENTIAL_SECRET`'ı değiştirin; `JWT_SECRET`: `openssl rand -hex 32`.
 - `COMPOSE_PROFILES=dev` satırını **silin** (simülatör çalışmasın).
 - `MSSQL_PID`: lisansınıza göre `Standard`, `Enterprise` veya `Express` (`Developer` üretimde kullanılamaz). Express 10 GB veritabanı sınırına dikkat; saklama süresini (`raw_retention_days`) buna göre ayarlayın.
-- Edge sahada ve broker merkezde ise `FLOW_MQTT_TLS=true`.
+- HUBBOX'lar broker'a TLS ile bağlansın: `FLOW_MQTT_TLS=true` (sunucudaki Node-RED iç ağda bağlanır, etkilenmez).
 - İlk girişten sonra arayüzden kendi yönetici hesabınızı oluşturup `ADMIN_PASSWORD`'ü `.env`'den kaldırabilirsiniz (yalnızca hiç kullanıcı yokken kullanılır).
 
 ### 2. TLS sertifikaları
@@ -183,18 +183,18 @@ PLC ──S7/102──► HUBBOX (Node-RED) ──MQTT 1883/8883──► Sanal 
 - HUBBOX saati **NTP ile senkron** olmalı: zaman damgaları edge'de atanır. Ingestion kaymayı heartbeat'lerden ölçer; 30 sn'yi aşarsa arayüzün sol alt köşesinde uyarı görünür.
 - Güvenlik: HUBBOX güvenlik duvarında PLC'nin 102 portunu yalnızca HUBBOX'ın kendisine açık bırakın.
 
-**`.env` ayarları** (tüm edge'ler için ortak)
+**`.env` ayarları** (tüm HUBBOX'lar için ortak; sunucudaki Node-RED bunları kullanmaz)
 
 ```ini
 EDGE_NODERED_USER=...            # HUBBOX Node-RED kullanıcı adı (adminAuth kapalıysa boş)
 EDGE_NODERED_PASSWORD=...
-FLOW_MQTT_MODE=inline            # HUBBOX konteynerinin ortam değişkenlerini yönetmiyoruz
+# MQTT bilgileri HUBBOX akışlarına yazılır (HUBBOX konteynerinin ortam değişkenlerini yönetmiyoruz)
 FLOW_MQTT_HOST=10.146.x.x        # sunucunun kurumsal IP'si (HUBBOX'lardan erişilebilir olmalı)
 FLOW_MQTT_USER=nodered           # = MQTT_NODERED_USER
 FLOW_MQTT_PASSWORD=...           # = MQTT_NODERED_PASSWORD
 ```
 
-Edge adresleri arayüzde **Edge cihazları** sayfasından eklenir. **Kontrol** (veya `docker compose --profile tools run --rm flow-cli check`) her edge için Node-RED erişimini, kimlik doğrulamayı, Node-RED ve `node-red-contrib-s7` sürümlerini, mevcut sekmeleri/S7 bağlantılarını ve akışların hangi MQTT adresine bağlanacağını gösterir (salt okunur). Dağıtım her edge'e ayrı yapılır; erişilemeyen bir edge diğerlerini engellemez.
+Edge'ler arayüzde **Edge cihazları** sayfasından eklenir. İki tür vardır: **HUBBOX** (eski makineler; PLC HUBBOX'ın makine ağında) ve **Sunucu (doğrudan)** (PLC'ye fabrika ağından erişilen makineler; sunucudaki Node-RED okur, kurulumda bir tane; bkz. docs/KURULUM-UBUNTU.md §6.4). **Kontrol** (veya `docker compose --profile tools run --rm flow-cli check`) her edge için Node-RED erişimini, kimlik doğrulamayı, Node-RED ve `node-red-contrib-s7` sürümlerini, mevcut sekmeleri/S7 bağlantılarını ve akışların hangi MQTT adresine bağlanacağını gösterir (salt okunur). Dağıtım her edge'e ayrı yapılır; erişilemeyen bir edge diğerlerini engellemez.
 
 ## İşletim
 

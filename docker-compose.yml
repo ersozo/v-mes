@@ -149,11 +149,14 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # Edge Node-RED'lerinin adresleri veritabanında (Edge cihazları sayfası); kimlik bilgileri tüm edge'ler için ortak
-      NODERED_ADMIN_USER: ${EDGE_NODERED_USER:-${NODERED_ADMIN_USER:-admin}}
-      NODERED_ADMIN_PASSWORD: ${EDGE_NODERED_PASSWORD:-${NODERED_ADMIN_PASSWORD}}
+      # Edge adresleri veritabanında (Edge cihazları sayfası); kimlik bilgileri edge türüne göre (ARCHITECTURE §14.1):
+      # yerel edge (bu compose'daki Node-RED) → NODERED_ADMIN_*, HUBBOX'lar → ortak EDGE_NODERED_*
+      NODERED_ADMIN_USER: ${NODERED_ADMIN_USER:-admin}
+      NODERED_ADMIN_PASSWORD: ${NODERED_ADMIN_PASSWORD}
+      EDGE_NODERED_USER: ${EDGE_NODERED_USER:-}
+      EDGE_NODERED_PASSWORD: ${EDGE_NODERED_PASSWORD:-}
       EDGE_NODERED_TLS_VERIFY: ${EDGE_NODERED_TLS_VERIFY:-true}
-      FLOW_MQTT_MODE: ${FLOW_MQTT_MODE:-env}
+      # Yalnızca HUBBOX edge'lerinin akışlarına yazılır (inline); yerel edge Node-RED'in kendi ortamını kullanır
       FLOW_MQTT_HOST: ${FLOW_MQTT_HOST:-}
       FLOW_MQTT_PORT: ${FLOW_MQTT_PORT:-}
       FLOW_MQTT_USER: ${FLOW_MQTT_USER:-}
@@ -208,10 +211,11 @@ services:
       MSSQL_DB: ${MSSQL_DB:-MES_DB}
       MSSQL_APP_USER: ${MSSQL_APP_USER:-mes_app}
       MSSQL_APP_PASSWORD: ${MSSQL_APP_PASSWORD}
-      NODERED_ADMIN_USER: ${EDGE_NODERED_USER:-${NODERED_ADMIN_USER:-admin}}
-      NODERED_ADMIN_PASSWORD: ${EDGE_NODERED_PASSWORD:-${NODERED_ADMIN_PASSWORD}}
+      NODERED_ADMIN_USER: ${NODERED_ADMIN_USER:-admin}
+      NODERED_ADMIN_PASSWORD: ${NODERED_ADMIN_PASSWORD}
+      EDGE_NODERED_USER: ${EDGE_NODERED_USER:-}
+      EDGE_NODERED_PASSWORD: ${EDGE_NODERED_PASSWORD:-}
       EDGE_NODERED_TLS_VERIFY: ${EDGE_NODERED_TLS_VERIFY:-true}
-      FLOW_MQTT_MODE: ${FLOW_MQTT_MODE:-env}
       FLOW_MQTT_HOST: ${FLOW_MQTT_HOST:-}
       FLOW_MQTT_PORT: ${FLOW_MQTT_PORT:-}
       FLOW_MQTT_USER: ${FLOW_MQTT_USER:-}

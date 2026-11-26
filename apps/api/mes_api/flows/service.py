@@ -21,7 +21,7 @@ SUPPORTED_S7 = ("3.",)   # akış üreticinin doğrulandığı node-red-contrib-
 
 
 def _admin(edge: EdgeRow) -> NodeRedAdmin:
-    return NodeRedAdmin(NodeRedSettings.for_url(edge.nodered_url))
+    return NodeRedAdmin(NodeRedSettings.for_edge(edge.kind, edge.nodered_url))
 
 
 # --- Kontrol ----------------------------------------------------------------------
@@ -29,7 +29,7 @@ def _admin(edge: EdgeRow) -> NodeRedAdmin:
 def check_edge(edge: EdgeRow, mqtt: MqttOptions | None = None) -> dict:
     """Edge Node-RED uyumluluk kontrolü — hiçbir şey değiştirmez."""
     items: list[dict] = []
-    info: dict = {"edge": edge.code, "url": edge.nodered_url}
+    info: dict = {"edge": edge.code, "url": edge.nodered_url, "kind": edge.kind}
 
     def add(status: str, text: str) -> None:
         items.append({"status": status, "text": text})   # ok | warn | error
@@ -65,12 +65,15 @@ def check_edge(edge: EdgeRow, mqtt: MqttOptions | None = None) -> dict:
             add("ok", f"{len(tabs)} sekme ({managed} tanesi MES tarafından yönetiliyor; diğerlerine dokunulmaz)")
     except Exception as exc:   # bağlantı/kimlik hataları
         # HTTPS dinleyen Node-RED'e http:// ile gidilince sunucu yanıt vermeden bağlantıyı kapatır (sahada yaşandı)
-        hint = " — adres http:// ile başlıyor; HUBBOX Node-RED'i HTTPS kullanıyorsa https:// yazın" if edge.nodered_url.startswith("http://") else ""
+        hint = (" — adres http:// ile başlıyor; HUBBOX Node-RED'i HTTPS kullanıyorsa https:// yazın"
+                if edge.kind == "hubbox" and edge.nodered_url.startswith("http://") else "")
         add("error", f"Node-RED'e ulaşılamadı: {exc}{hint}")
     try:
-        opts = mqtt or flow_mqtt_options()
-        target = f"{opts.host}:{opts.port}" if opts.mode == "inline" else f"${{MQTT_HOST}}:{opts.port}"
-        add("ok", f"Akışlar MQTT'ye {target} adresinden bağlanacak (mod: {opts.mode}, TLS: {'açık' if opts.tls else 'kapalı'})")
+        opts = mqtt or flow_mqtt_options(edge.kind)
+        if opts.mode == "inline":
+            add("ok", f"Akışlar MQTT'ye {opts.host}:{opts.port} adresinden bağlanacak (mod: inline, TLS: {'açık' if opts.tls else 'kapalı'})")
+        else:
+            add("ok", f"Akışlar MQTT'ye Node-RED ortamındaki adresten (MQTT_HOST, sunucu iç ağı) :{opts.port} portuyla bağlanacak (mod: env, TLS: kapalı)")
     except ValueError as exc:
         add("error", f"MQTT ayarı: {exc}")
     info["items"] = items
@@ -96,6 +99,7 @@ class EdgePlan:
             "code": self.edge.code,
             "name": self.edge.name,
             "url": self.edge.nodered_url,
+            "kind": self.edge.kind,
             "machine_count": self.machine_count,
             "error": self.error,
             "rev": self.rev,
@@ -124,20 +128,24 @@ def warnings(conn: pymssql.Connection) -> list[str]:
 
 def plan(conn: pymssql.Connection, edge_id: int | None = None) -> list[EdgePlan]:
     lines = load_line_specs(conn)
-    mqtt = flow_mqtt_options()
     plans: list[EdgePlan] = []
     for edge in load_edges(conn):
         if edge_id is not None and edge.id != edge_id:
             continue
-        p = EdgePlan(edge=edge, managed=build_managed_flows(lines, edge.code, mqtt))
+        p = EdgePlan(edge=edge)
         p.machine_count = sum(1 for l in lines for m in l.machines if m.edge == edge.code)
+        plans.append(p)
+        try:
+            p.managed = build_managed_flows(lines, edge.code, flow_mqtt_options(edge.kind))
+        except ValueError as exc:   # bu edge türünün MQTT ayarı eksik; diğer edge'ler etkilenmez
+            p.error = f"MQTT ayarı: {exc}"
+            continue
         try:
             with _admin(edge) as nr:
                 p.existing, p.rev = nr.get_flows()
             p.diff = diff_managed(p.existing, p.managed)
         except Exception as exc:
             p.error = f"Node-RED'e ulaşılamadı: {exc}"
-        plans.append(p)
     return plans
 
 

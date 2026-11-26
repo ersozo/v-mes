@@ -47,7 +47,7 @@ def test_auth_required_but_no_credentials_gives_clear_error():
     def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"type": "credentials"}) if req.url.path == "/auth/login" else httpx.Response(404)
 
-    with pytest.raises(NodeRedError, match="NODERED_ADMIN_USER"):
+    with pytest.raises(NodeRedError, match="EDGE_NODERED_USER"):
         client(handler).get_flows()
 
 
@@ -55,6 +55,20 @@ def test_tls_verify_defaults_on_and_can_be_disabled(monkeypatch):
     # HUBBOX'lar HTTPS'te üreticinin genel sertifikasını kullanır; doğrulama yalnızca açıkça kapatılınca kapanır
     for value, expected in [("", True), ("true", True), ("false", False), ("FALSE", False)]:
         monkeypatch.setenv("EDGE_NODERED_TLS_VERIFY", value)
-        assert NodeRedSettings.for_url("https://edge:1880").verify_tls is expected
+        assert NodeRedSettings.for_edge("hubbox", "https://edge:1880").verify_tls is expected
     monkeypatch.delenv("EDGE_NODERED_TLS_VERIFY")
-    assert NodeRedSettings.for_url("https://edge:1880").verify_tls is True
+    assert NodeRedSettings.for_edge("hubbox", "https://edge:1880").verify_tls is True
+
+
+def test_credentials_by_edge_kind(monkeypatch):
+    # Yerel edge compose Node-RED'inin bilgilerini, HUBBOX'lar ortak HUBBOX bilgilerini kullanır; birbirine düşmez
+    for k, v in {"NODERED_ADMIN_USER": "admin", "NODERED_ADMIN_PASSWORD": "yerel", "EDGE_NODERED_USER": "hubbox",
+                 "EDGE_NODERED_PASSWORD": "saha", "EDGE_NODERED_TLS_VERIFY": "false"}.items():
+        monkeypatch.setenv(k, v)
+    local = NodeRedSettings.for_edge("local", "http://nodered:1880/")
+    hub = NodeRedSettings.for_edge("hubbox", "https://10.146.168.19:1880")
+    assert (local.url, local.user, local.password, local.verify_tls) == ("http://nodered:1880", "admin", "yerel", True)
+    assert (hub.user, hub.password, hub.verify_tls) == ("hubbox", "saha", False)
+    monkeypatch.setenv("EDGE_NODERED_USER", "")
+    monkeypatch.setenv("EDGE_NODERED_PASSWORD", "")
+    assert NodeRedSettings.for_edge("hubbox", "https://x:1880").user is None, "HUBBOX'a yerel edge şifresi gönderilmemeli"

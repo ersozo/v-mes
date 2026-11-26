@@ -16,6 +16,7 @@ from mes_api.db import connect, fetch_one
 from mes_api.deps import auth_settings, db_settings
 from mes_api.routers import admin, auth, definitions, edges, flows, hierarchy, operations, planning, plc_tools, reports, users
 from mes_api.security import hash_password, validate_password_strength
+from mes_api.settings import warn_deprecated
 
 log = logging.getLogger("mes_api")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -44,6 +45,7 @@ def bootstrap_admin() -> None:
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     auth_settings()  # yapılandırma hatalarını açılışta yakala
     bootstrap_admin()
+    warn_deprecated()
     stop = asyncio.Event()
     task = None
     if os.environ.get("JOBS_ENABLED", "true").lower() == "true":

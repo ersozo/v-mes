@@ -256,7 +256,6 @@ FLOW_MQTT_TLS=true
 EDGE_NODERED_USER=<HUBBOX Node-RED kullanıcısı>
 EDGE_NODERED_PASSWORD=<HUBBOX Node-RED şifresi>
 EDGE_NODERED_TLS_VERIFY=false            # HUBBOX sertifikası üreticinin genel sertifikası; trafik yine şifreli
-FLOW_MQTT_MODE=inline
 FLOW_MQTT_HOST=<sunucunun kurumsal IP'si veya DNS adı; sertifikanın SAN'ında olmalı>
 FLOW_MQTT_USER=<MQTT_NODERED_USER ile aynı>
 FLOW_MQTT_PASSWORD=<MQTT_NODERED_PASSWORD ile aynı>
@@ -267,7 +266,9 @@ FLOW_MQTT_CA_FILE=/data/certs/ca.crt     # HUBBOX ÜZERİNDEKİ yol
 mes up -d api            # yeni ayarlarla API'yi yeniden oluştur
 ```
 
-> **Not:** `EDGE_NODERED_USER` / `EDGE_NODERED_PASSWORD` API konteynerine `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD` adıyla geçer. Kontrol için `mes exec api printenv NODERED_ADMIN_USER` (`EDGE_NODERED_USER` konteynerde boş görünür; bu normaldir). Edge adresi HUBBOX'ta **https://** ile girilmelidir: `http://` ile Node-RED bağlantıyı yanıt vermeden kapatır ("Server disconnected without sending a response").
+`FLOW_MQTT_*` ve `EDGE_NODERED_*` yalnızca **HUBBOX** edge'lerine uygulanır: HUBBOX akışlarına MQTT bilgileri yazılır (inline). Sunucudaki Node-RED (§6.4) bunları kullanmaz. Eski `.env` dosyalarındaki `FLOW_MQTT_MODE` artık yok sayılır; silin (API açılışta uyarı loglar).
+
+> **Not:** Kontrol için `mes exec api printenv EDGE_NODERED_USER`. Edge adresi HUBBOX'ta **https://** ile girilmelidir: `http://` ile Node-RED bağlantıyı yanıt vermeden kapatır ("Server disconnected without sending a response").
 
 ### 6.2 HUBBOX'ı ekleyin
 
@@ -284,6 +285,19 @@ Ayrıntılı iş akışı: [YENI-MAKINE-EKLEME.md](YENI-MAKINE-EKLEME.md). Özet
 3. Tag'ler: **TIA'dan içe aktar** → DB tablosunu (.xlsx) seçin → satırları seçip rolleri atayın (toplam sayaç, çalışıyor bit'i, istasyon koşu bitleri…).
 4. **Node-RED dağıtımı** kartında HUBBOX için farkı gözden geçirip **Dağıt**.
 5. Canlı panelde makinenin "Çalışıyor/Duruyor" durumuna geçtiğini ve tag değerlerinin aktığını doğrulayın; **Edge cihazları**nda HUBBOX "Çevrimiçi" ve saati "senkron" olmalı.
+
+
+### 6.4 Doğrudan erişilen makineler (sunucu edge'i)
+
+PLC'sine fabrika ağından erişilebilen makineler (yeni hatlar) HUBBOX olmadan, sunucudaki Node-RED konteyneriyle okunur (ARCHITECTURE.md §14.1). HUBBOX'lı makinelerle aynı kurulumda çalışır.
+
+1. **IT kuralı:** Sunucu (`10.3.65.98`) → PLC IP'leri, **TCP 102**, bağlantıyı yalnızca sunucu başlatır. Talepte "S7comm / ISO-on-TCP, uygulama denetimi (SSL/app control) uygulanmadan" yazın.
+2. **Erişim testi:** `mes exec nodered nc -zv <PLC IP> 102` → "open".
+3. **Edge'i bir kez ekleyin:** **Edge cihazları → Edge ekle**, tür **Sunucu (doğrudan)**, kod ör. `sunucu`. Adres girilmez (sunucudaki Node-RED, `http://nodered:1880`); kimlik bilgileri `.env`'deki `NODERED_ADMIN_USER` / `NODERED_ADMIN_PASSWORD`'dür. Kurulumda yalnızca bir tane olur.
+4. **Kontrol:** tüm maddeler ✓ ve son satır "… sunucu iç ağı) :1883 portuyla bağlanacak (mod: env, TLS: kapalı)". Bu edge broker'a Docker iç ağında bağlanır; CA dosyası ve `ntp-sync` gerekmez (sunucu saati kullanılır).
+5. Makineyi tanımlarken edge olarak **Sunucu (doğrudan)** seçin; PLC adresi fabrika ağındaki IP'dir.
+
+**Makineyi HUBBOX'tan doğrudan erişime taşıma:** PLC konfigüratöründe edge'i ve PLC adresini değiştirin, önce sunucu edge'ini, ardından eski HUBBOX'ı dağıtın. HUBBOX'ta hattın başka makinesi kalmadıysa sekmesi silinir. Aradaki kısa kesintide sayılan adetler `total_gap` olarak yazılır.
 
 ## 7. Yedekleme
 

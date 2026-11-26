@@ -38,7 +38,7 @@ def main() -> int:
             ok = True
             for e in edges:
                 info = service.check_edge(e)
-                print(f"\n[{e.code}] {e.name} — {e.nodered_url}")
+                print(f"\n[{e.code}] {e.name} ({e.kind}) — {e.nodered_url}")
                 for item in info["items"]:
                     print(f"  {MARK[item['status']]} {item['text']}")
                 for t in info.get("tabs", []):
@@ -50,7 +50,7 @@ def main() -> int:
             return 0 if ok else 1
 
         if args.command == "dump":
-            json.dump(build_managed_flows(load_line_specs(conn), edges[0].code, flow_mqtt_options()), sys.stdout, indent=2, ensure_ascii=False)
+            json.dump(build_managed_flows(load_line_specs(conn), edges[0].code, flow_mqtt_options(edges[0].kind)), sys.stdout, indent=2, ensure_ascii=False)
             print()
             return 0
 

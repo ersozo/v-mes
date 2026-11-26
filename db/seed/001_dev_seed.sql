@@ -41,8 +41,8 @@ WHERE a.slug = 'pres'
   AND NOT EXISTS (SELECT 1 FROM dbo.lines l WHERE l.area_id = a.id AND l.slug = 'hat-1');
 
 -- Edge: geliştirmede compose'daki Node-RED
-INSERT INTO dbo.edges (code, name, nodered_url)
-SELECT 'edge-01', N'Geliştirme Node-RED', 'http://nodered:1880'
+INSERT INTO dbo.edges (code, name, kind, nodered_url)
+SELECT 'edge-01', N'Geliştirme Node-RED', 'local', 'http://nodered:1880'
 WHERE NOT EXISTS (SELECT 1 FROM dbo.edges WHERE code = 'edge-01');
 
 -- Makineler: üç farklı durum/hurda kaynağı kombinasyonu

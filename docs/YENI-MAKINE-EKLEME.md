@@ -1,14 +1,28 @@
 # Yeni Makine Ekleme — İş Akışı
 
-Bu doküman, sisteme yeni bir makinenin (ve onun PLC'sini okuyan HUBBOX gateway'inin) nasıl ekleneceğini adım adım anlatır. Sistemin kurulumu için [KURULUM-WSL.md](KURULUM-WSL.md), genel bilgi için [README](../README.md).
+Bu doküman, sisteme yeni bir makinenin (ve PLC'sini okuyan edge'in) nasıl ekleneceğini adım adım anlatır. Sistemin kurulumu için [KURULUM-UBUNTU.md](KURULUM-UBUNTU.md), genel bilgi için [README](../README.md).
+
+Bir makinenin PLC'si iki yoldan biriyle okunur (ARCHITECTURE.md §14.1). İki yol aynı kurulumda, hatta aynı hatta birlikte kullanılabilir:
 
 ```
-PLC (S7) ──102──► HUBBOX (Node-RED) ──MQTT 1883──► Sunucu (V-MES)
-                        ▲
-                        └──── HTTPS 1880 (akış dağıtımı) ─── V-MES
+HUBBOX:    PLC (S7) ──102──► HUBBOX (Node-RED) ──MQTT 8883 (TLS)──► Sunucu (V-MES)
+                                  ▲
+                                  └──── HTTPS 1880 (akış dağıtımı) ─── V-MES
+
+Doğrudan:  PLC (S7) ◄──102── Sunucu (V-MES içindeki Node-RED → iç ağda MQTT)
 ```
 
-Her makinenin PLC'si, o makinedeki HUBBOX içinde çalışan Node-RED tarafından okunur. V-MES, okuma akışlarını her HUBBOX'a **ayrı ayrı** dağıtır; HUBBOX'taki diğer (MES dışı) akışlara dokunmaz.
+V-MES okuma akışlarını her edge'e **ayrı ayrı** dağıtır ve edge'deki diğer (MES dışı) akışlara dokunmaz.
+
+## 0. HUBBOX mı, doğrudan mı?
+
+| Soru | Doğrudan (sunucu edge'i) | HUBBOX |
+|---|---|---|
+| PLC'nin fabrika ağında **benzersiz** bir IP'si var mı? | Evet | Hayır: üreticinin varsayılanı (ör. `192.168.10.1`), izole makine ağı |
+| IT, sunucudan bu IP'ye **TCP 102** iznini verdi mi? | Evet | Gerekmez |
+| Tipik makine | Yeni makineler ve hatlar | Eski makineler |
+
+Doğrudan erişimde 2. adım (HUBBOX hazırlığı) atlanır; 3. adımda yalnızca TCP 102 kuralı istenir; 5. adımda HUBBOX eklenmez, kurulumdaki tek **Sunucu (doğrudan)** edge'i kullanılır. Bu edge yoksa bir kez eklenir (KURULUM-UBUNTU.md §6.4).
 
 ---
 
@@ -17,10 +31,10 @@ Her makinenin PLC'si, o makinedeki HUBBOX içinde çalışan Node-RED tarafında
 | # | Adım | Kim | Nerede | Süre |
 |---|---|---|---|---|
 | 1 | PLC hazırlığı | Otomasyon | TIA Portal | değişir |
-| 2 | HUBBOX hazırlığı | Otomasyon / saha | HUBBOX | ~30 dk |
+| 2 | HUBBOX hazırlığı (yalnızca HUBBOX) | Otomasyon / saha | HUBBOX | ~30 dk |
 | 3 | Ağ erişimi | IT | Güvenlik duvarı | — |
 | 4 | Sinyalleri belirleme | Mühendis + üretim | — | ~15 dk |
-| 5 | HUBBOX'ı ekleme ve kontrol | Mühendis | **Edge cihazları** | 2 dk |
+| 5 | Edge'i ekleme ve kontrol | Mühendis | **Edge cihazları** | 2 dk |
 | 6 | Makineyi tanımlama | Mühendis | **PLC konfigüratörü** | 5 dk |
 | 7 | Tag'leri içe aktarma | Mühendis | **PLC konfigüratörü** | 5 dk |
 | 8 | Dağıtım | Mühendis | **PLC konfigüratörü** | 1 dk |
@@ -56,8 +70,9 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 
 | Yön | Port | Amaç |
 |---|---|---|
-| Sunucu → HUBBOX | TCP 1880 (HTTPS) | Akış dağıtımı ve kontrol (Node-RED Admin API) |
-| HUBBOX → Sunucu | TCP 1883 (TLS: 8883) | Telemetri (MQTT) |
+| Sunucu → HUBBOX | TCP 1880 (HTTPS) | HUBBOX: akış dağıtımı ve kontrol (Node-RED Admin API) |
+| HUBBOX → Sunucu | TCP 1883 (TLS: 8883) | HUBBOX: telemetri (MQTT) |
+| Sunucu → PLC | TCP 102 (S7, ISO-on-TCP) | Doğrudan erişim: PLC okuma. Bağlantıyı yalnızca sunucu başlatır; PLC → sunucu kuralı gerekmez. Firewall uygulama denetimi S7 trafiğini engellememeli |
 
 ## 4. Sinyalleri belirleme
 
@@ -73,9 +88,11 @@ Makine için hangi PLC sinyallerinin ne anlama geldiğini üretimle birlikte net
 
 > **Seri istasyonlu makineler** (parça istasyonlardan sırayla geçiyor): makine **tek makine** olarak tanımlanır; üretim adedi **son istasyonun** sayacından alınır. İstasyonları ayrı makine yapmak aynı parçayı her istasyonda yeniden sayar ve hat/fabrika toplamlarını şişirir. İstasyonların **koşu bitlerine istasyon numarası** verilirse makine detayında **İstasyonlar** (darboğaz) analizi açılır (7. adım).
 
-## 5. HUBBOX'ı ekleme ve kontrol
+## 5. Edge'i ekleme ve kontrol
 
-**Edge cihazları → Edge ekle**
+**Doğrudan erişim:** Kurulumdaki **Sunucu (doğrudan)** edge'i kullanılır; yeni edge eklenmez. Yalnızca **Kontrol** ile Node-RED'in hazır olduğunu doğrulayın.
+
+**HUBBOX:** **Edge cihazları → Edge ekle**, tür **HUBBOX**
 
 | Alan | Örnek | Not |
 |---|---|---|
@@ -103,8 +120,8 @@ Makine formu:
 | Çalışma durumu kaynağı | *PLC durum tag'i* (bit/durum kodu varsa) veya *sayaç hareketinden* |
 | Hareketsizlik eşiği | sayaç modunda: sayaç bu süre artmazsa "duruyor". **İdeal çevrim süresinin en az 2–3 katı** olmalı (ör. 19 sn çevrimde 60 sn) |
 | Hurda kaynağı | *PLC hurda sayacı* veya *operatör girişi* |
-| Edge | 5. adımda eklenen HUBBOX |
-| PLC adresi | HUBBOX'ın makine ağındaki adres (ör. `192.168.10.1`); her HUBBOX'ın kendi izole ağı olduğundan aynı adres tekrar edebilir |
+| Edge | 5. adımdaki HUBBOX veya **Sunucu (doğrudan)** |
+| PLC adresi | HUBBOX: HUBBOX'ın makine ağındaki adres (ör. `192.168.10.1`); her HUBBOX'ın kendi izole ağı olduğundan aynı adres tekrar edebilir. Doğrudan: PLC'nin fabrika ağındaki benzersiz IP'si |
 | Port / rack / slot | 102 / 0 / 1 (S7-1200/1500); S7-300: slot 2 |
 | Okuma periyodu | 1000 ms genelde yeterli; hızlı sayaçlarda 500 ms |
 
@@ -152,6 +169,7 @@ Seri istasyonlu makinelerde her istasyonun **koşu bitine** (Bool) tag tablosund
 | Belirti | Bakılacak yer |
 |---|---|
 | Makine "Bağlantı yok", HUBBOX çevrimiçi | PLC erişimi: IP/rack/slot, PUT/GET; HUBBOX Node-RED'de MES sekmesindeki S7 düğümünün durumu |
+| Makine "Bağlantı yok", sunucu edge'i çevrimiçi (doğrudan) | Sunucu → PLC TCP 102 kuralı (`mes exec nodered nc -zv <PLC IP> 102` veya Node-RED editöründe S7 düğümünün durumu); PUT/GET; IP çakışması |
 | HUBBOX "Erişilemiyor" | HUBBOX → sunucu 1883 erişimi; `FLOW_MQTT_HOST` |
 | Değerler anlamsız | Optimize DB (ofsetler kayar) veya yanlış veri tipi; TIA'daki ofsetlerle karşılaştırın |
 | "Edge saati kaymış" uyarısı | HUBBOX NTP ayarı |

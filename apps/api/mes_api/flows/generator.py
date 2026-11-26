@@ -102,9 +102,9 @@ class MqttOptions:
 
     def __post_init__(self) -> None:
         if self.mode not in ("env", "inline"):
-            raise ValueError("FLOW_MQTT_MODE 'env' veya 'inline' olmalı")
+            raise ValueError("MQTT modu 'env' veya 'inline' olmalı")
         if self.mode == "inline" and not (self.host and self.user and self.password):
-            raise ValueError("inline MQTT modu için FLOW_MQTT_HOST, FLOW_MQTT_USER ve FLOW_MQTT_PASSWORD gerekli")
+            raise ValueError("HUBBOX edge'leri için FLOW_MQTT_HOST, FLOW_MQTT_USER ve FLOW_MQTT_PASSWORD gerekli")
         if self.mode == "inline" and self.tls and not self.ca_file:
             raise ValueError("inline modda TLS için edge üzerindeki CA dosyası yolu (FLOW_MQTT_CA_FILE) gerekli")
 

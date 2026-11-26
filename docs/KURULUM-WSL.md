@@ -297,7 +297,6 @@ alias mes='docker compose -f /opt/v-mes/docker-compose.yml -f /opt/v-mes/docker-
 ```ini
 EDGE_NODERED_USER=<HUBBOX Node-RED kullanıcısı>
 EDGE_NODERED_PASSWORD=<HUBBOX Node-RED şifresi>
-FLOW_MQTT_MODE=inline
 FLOW_MQTT_HOST=<sanal makinenin kurumsal IP'si>
 FLOW_MQTT_USER=<MQTT_NODERED_USER ile aynı>
 FLOW_MQTT_PASSWORD=<MQTT_NODERED_PASSWORD ile aynı>

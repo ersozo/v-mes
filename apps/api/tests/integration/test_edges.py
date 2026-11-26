@@ -1,4 +1,4 @@
-"""Çoklu edge: makine başına HUBBOX, edge başına bağımsız dağıtım."""
+"""Çoklu edge: makine başına HUBBOX, sunucudaki yerel edge (karma), edge başına bağımsız dağıtım."""
 
 import pytest
 
@@ -35,10 +35,25 @@ class FakeNR:
         return st["rev"]
 
 
+HUBBOX_MQTT = {"FLOW_MQTT_HOST": "10.3.65.98", "FLOW_MQTT_USER": "nodered", "FLOW_MQTT_PASSWORD": "x",
+               "FLOW_MQTT_PORT": "", "FLOW_MQTT_TLS": "true", "FLOW_MQTT_CA_FILE": "/data/certs/ca.crt"}
+
+
 @pytest.fixture(autouse=True)
 def fake(monkeypatch):
     FakeNR.stores = {}
     monkeypatch.setattr(service, "_admin", lambda edge: FakeNR(edge.nodered_url))
+    for k, v in HUBBOX_MQTT.items():
+        monkeypatch.setenv(k, v)
+
+
+def local_edge(client, admin) -> dict:
+    """Geliştirme seed'indeki edge-01 sunucudaki Node-RED'dir (V008 → local)."""
+    return next(e for e in client.get("/api/edges", headers=admin).json() if e["kind"] == "local")
+
+
+def broker(flows: list[dict]) -> dict:
+    return next(n for n in flows if n["type"] == "mqtt-broker")
 
 
 def edge(client, admin, url):
@@ -95,3 +110,64 @@ def test_edge_required_when_multiple_edges(client, admin):
     r = client.post("/api/machines", headers=admin, json={"line_id": line["id"], "code": unique("m"), "name": "x", "state_source": "counter",
                                                            "plc": {"host": "192.168.10.1", "tags": TAGS}})
     assert r.status_code == 422 and "edge" in r.text
+
+
+def test_edge_kinds_validation(client, admin):
+    local = local_edge(client, admin)
+    assert local["code"] == "edge-01" and local["nodered_url"] == "http://nodered:1880"
+    # Kurulumda tek yerel edge
+    r = client.post("/api/edges", headers=admin, json={"code": unique("sunucu"), "name": "Sunucu", "kind": "local"})
+    assert r.status_code == 409 and "yerel edge" in r.text
+    # HUBBOX'ta adres zorunlu; tür değiştirilemez; yerel edge'in adresi sabit
+    assert client.post("/api/edges", headers=admin, json={"code": unique("h"), "name": "H"}).status_code == 422
+    assert client.post("/api/edges", headers=admin, json={"code": unique("h"), "name": "H", "kind": "x", "nodered_url": "http://a:1880"}).status_code == 422
+    hub = edge(client, admin, "https://10.146.168.30:1880")
+    assert hub["kind"] == "hubbox"
+    assert client.patch(f"/api/edges/{hub['id']}", headers=admin, json={"kind": "local"}).json()["kind"] == "hubbox"
+    assert client.patch(f"/api/edges/{local['id']}", headers=admin, json={"nodered_url": "http://baska:1880"}).status_code == 422
+    assert client.patch(f"/api/edges/{local['id']}", headers=admin, json={"name": local["name"]}).status_code == 200
+
+
+def test_hybrid_line_mqtt_by_kind_and_moving_a_machine(client, admin):
+    """Aynı hatta biri HUBBOX'tan, biri doğrudan okunan iki makine; makine HUBBOX'tan yerel edge'e taşınır."""
+    local = local_edge(client, admin)
+    hub = edge(client, admin, "https://hubbox-eski:1880")
+    old = make_line_and_machine(client, admin, plc={"host": "192.168.10.1", "edge_id": hub["id"], "tags": TAGS})
+    new = client.post("/api/machines", headers=admin, json={"line_id": old["line_id"], "code": unique("m"), "name": "Yeni", "state_source": "counter",
+                                                             "plc": {"host": "10.150.1.20", "edge_id": local["id"], "tags": TAGS}}).json()
+    p = {e["code"]: e for e in client.get("/api/flows/preview?include_flows=true", headers=admin).json()["edges"]}
+    tab = f"mes-line-{old['line_id']}"
+    assert p[hub["code"]]["kind"] == "hubbox" and p[local["code"]]["kind"] == "local"
+    hub_broker, local_broker = broker(p[hub["code"]]["flows"]), broker(p[local["code"]]["flows"])
+    assert (hub_broker["broker"], hub_broker["port"], hub_broker["usetls"]) == ("10.3.65.98", "8883", True)
+    assert (local_broker["broker"], local_broker["port"], local_broker["usetls"]) == ("${MQTT_HOST}", "1883", False)
+    assert not any(n["type"] == "tls-config" for n in p[local["code"]]["flows"]), "yerel edge'e HUBBOX TLS'i uygulanmamalı"
+    # Her edge'de hat sekmesi yalnızca o edge'in makinesini okur
+    def hosts(code):
+        return sorted(n["address"] for n in p[code]["flows"] if n["type"] == "s7 endpoint" and n.get("z") == tab)
+    assert hosts(hub["code"]) == ["192.168.10.1"] and hosts(local["code"]) == ["10.150.1.20"]
+
+    for code in (hub["code"], local["code"]):
+        e_id = hub["id"] if code == hub["code"] else local["id"]
+        assert client.post(f"/api/flows/deploy?edge_id={e_id}", headers=admin).json()["results"][0]["status"] == "deployed"
+    assert tab in [n["id"] for n in FakeNR.stores["https://hubbox-eski:1880"]["flows"] if n["type"] == "tab"]
+
+    # Eski makine yeni hatta doğrudan erişime alındı: önce yeni edge, sonra eski edge dağıtılır
+    r = client.put(f"/api/machines/{old['id']}/plc", headers=admin, json={**old["plc"], "host": "10.150.1.21", "edge_id": local["id"]})
+    assert r.status_code == 200, r.text
+    to_local = client.post(f"/api/flows/deploy?edge_id={local['id']}", headers=admin).json()["results"][0]
+    assert to_local["status"] == "deployed" and tab in to_local["diff"]["changed"]
+    from_hub = client.post(f"/api/flows/deploy?edge_id={hub['id']}", headers=admin).json()["results"][0]
+    assert from_hub["status"] == "deployed" and tab in from_hub["diff"]["removed"], "HUBBOX'ta hattın makinesi kalmadı → sekme silinir"
+    assert not any(n["type"] == "s7 endpoint" for n in FakeNR.stores["https://hubbox-eski:1880"]["flows"])
+
+
+def test_missing_hubbox_mqtt_only_fails_hubbox_edges(client, admin, monkeypatch):
+    hub = edge(client, admin, "https://hubbox-ayarsiz:1880")
+    make_line_and_machine(client, admin, plc={"host": "192.168.10.1", "edge_id": hub["id"], "tags": TAGS})
+    monkeypatch.setenv("FLOW_MQTT_HOST", "")
+    p = {e["code"]: e for e in client.get("/api/flows/preview", headers=admin).json()["edges"]}
+    assert "FLOW_MQTT_HOST" in p[hub["code"]]["error"]
+    assert p[local_edge(client, admin)["code"]]["error"] is None
+    check = client.post(f"/api/edges/{hub['id']}/check", headers=admin).json()
+    assert not check["ok"] and any("FLOW_MQTT_HOST" in i["text"] for i in check["items"])

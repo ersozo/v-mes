@@ -44,7 +44,8 @@ class NodeRedAdmin:
         if not self._auth:
             return {}
         if not self._s.user or not self._s.password:
-            raise NodeRedError("Node-RED kimlik doğrulama istiyor; NODERED_ADMIN_USER / NODERED_ADMIN_PASSWORD tanımlayın")
+            raise NodeRedError("Node-RED kimlik doğrulama istiyor; .env'de tanımlayın: HUBBOX için EDGE_NODERED_USER / EDGE_NODERED_PASSWORD, "
+                                  "yerel edge için NODERED_ADMIN_USER / NODERED_ADMIN_PASSWORD")
         if self._token is None:
             r = self._client.post(
                 "/auth/token",

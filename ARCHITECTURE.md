@@ -12,7 +12,8 @@ Uçtan uca bir Endüstriyel IoT veri toplama, canlı izleme ve OEE raporlama sis
 ```
  PLC (S7)  ──►  HUBBOX Connect X2  ──►  Node-RED  ──MQTT──►  EMQX  ──►  Ingestion (Node.js)
  (192.168.10.x)   (güvenli tünel)       (polling +            (UNS)        │  bulk insert
-                                         normalize)                        ▼
+                                         normalize)             ▲          ▼
+ PLC (S7, fabrika ağı) ──TCP 102──► Node-RED (sunucuda) ─────────┘   (§14.1)
                                                                      MS SQL Server (MES_DB)
                                                                            ▲        │
             React Web  ◄──── Socket.io (canlı) ──── Ingestion              │        │
@@ -194,8 +195,8 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 1. **Kayıt/Güncelleme:** Web arayüzü (Zero-Code PLC konfigüratörü) veya REST API ile makine, bağlantı ve tag bilgileri girilir. API adres sözdizimini ve zorunlu rolleri doğrular.
 2. **Doğrulama:** `POST /api/machines/{id}/plc/validate` kaydetmeden doğrular (adres sözdizimi, rol-tip uyumu, zorunlu roller, çakışan adres uyarıları); konfigüratördeki anlık geri bildirim içindir. Adresler kanonik biçimde saklanır (`db1,di4` → `DB1,DINT4`).
    - **Bağlantı testi** (`POST /api/machines/{id}/plc/test`, Node-RED üzerinden tek seferlik okuma) fiziksel test PLC'si hazır olduğunda, son aşamada eklenecektir.
-3. **Edge'ler:** Her makinenin PLC'si bir edge tarafından okunur (tipik olarak makine başına bir HUBBOX gateway'i; `dbo.edges`, atama `machine_plc_configs.edge_id`). Edge'ler arayüzden kaydedilir (kod, ad, Node-RED adresi); Node-RED kimlik bilgileri tüm edge'ler için ortaktır (`EDGE_NODERED_USER/PASSWORD`). Her edge için salt okunur **uyumluluk kontrolü** vardır (erişim, kimlik doğrulama, Node-RED ve `node-red-contrib-s7` sürümü, mevcut sekmeler/S7 bağlantıları).
-4. **Akış üretimi:** Her edge için ayrı üretilir: edge'e atanmış makineler hatlarına göre gruplanır ve her hat için bir Node-RED sekmesi (flow tab) üretilir; edge yalnızca kendi makinelerini okur. Sekme ID'leri deterministiktir (`mes-line-{line_id}`, `mes-edge-{edge_kodu}`), böylece yeniden üretimde aynı sekme güncellenir. Ortam değişkenleri yönetilemeyen edge'lerde (HUBBOX) MQTT bilgileri akışa yazılır (`FLOW_MQTT_MODE=inline`; şifre Node-RED credential deposunda, değişikliği HMAC parmak iziyle farkta görünür).
+3. **Edge'ler:** Her makinenin PLC'si bir edge tarafından okunur (`dbo.edges`, atama `machine_plc_configs.edge_id`). İki tür vardır (`edges.kind`, §14.1): `hubbox` (eski makineler; makine başına bir HUBBOX gateway'i) ve `local` (sunucudaki compose Node-RED'i; PLC'yi fabrika ağından doğrudan okur, kurulumda en fazla bir tane). Edge'ler arayüzden kaydedilir (kod, ad, tür, HUBBOX'ta Node-RED adresi; kod ve tür değiştirilemez). Node-RED kimlik bilgileri türe göre `.env`'den gelir: HUBBOX'lar için ortak `EDGE_NODERED_USER/PASSWORD`, yerel edge için `NODERED_ADMIN_USER/PASSWORD`. Her edge için salt okunur **uyumluluk kontrolü** vardır (erişim, kimlik doğrulama, Node-RED ve `node-red-contrib-s7` sürümü, mevcut sekmeler/S7 bağlantıları).
+4. **Akış üretimi:** Her edge için ayrı üretilir: edge'e atanmış makineler hatlarına göre gruplanır ve her hat için bir Node-RED sekmesi (flow tab) üretilir; edge yalnızca kendi makinelerini okur. Sekme ID'leri deterministiktir (`mes-line-{line_id}`, `mes-edge-{edge_kodu}`), böylece yeniden üretimde aynı sekme güncellenir. MQTT bağlantısı edge türünden gelir: HUBBOX'ta ortam değişkenleri yönetilemediği için bilgiler akışa yazılır (`inline`, `FLOW_MQTT_*`, TLS 8883; şifre Node-RED credential deposunda, değişikliği HMAC parmak iziyle farkta görünür). Yerel edge Node-RED'in kendi ortam değişkenlerini kullanır (`env`, Docker iç ağında 1883, TLS yok). Bir türün ayarı eksikse yalnızca o türdeki edge'lerin planı/kontrolü hata verir.
    - Makine başına: `s7 endpoint` (config), `s7 in` (tüm değişkenler, `poll_ms`), normalizasyon `function` (payload sözleşmesini üretir), `mqtt out`.
    - Makine başına durum izleme: `s7 in` düğümünün durum değişiklikleri (`status` düğümü) ve ilk başarılı okuma, `status` topic'ine retained olarak yayınlanır. (S7 düğümünün ilk durum olayı akış başlarken kaçabildiği için normalize fonksiyonu da ilk okumada `online: true` yayınlar.)
    - Heartbeat ayrı bir edge sekmesindedir (`mes-edge-{edge_id}`): `inject` (10 sn) → `factory/_edge/{edge_id}/heartbeat`.
@@ -219,7 +220,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 
 ## 8. Ağ, HUBBOX ve Güvenlik
 
-- PLC'ler izole makine ağındadır (`192.168.10.x`) ve dışarıya kapalıdır. Node-RED bu ağa yalnızca HUBBOX Connect X2'nin sağladığı tünel/rota üzerinden erişir. PLC'ye yazma yapılmaz; sistem **salt okunurdur**.
+- PLC'lere iki yoldan erişilir (§14.1). Eski makinelerin PLC'leri izole makine ağındadır (`192.168.10.x`) ve dışarıya kapalıdır; Node-RED bu ağa yalnızca HUBBOX Connect X2'nin sağladığı tünel/rota üzerinden erişir. Yeni makinelerin PLC'leri fabrika ağında benzersiz IP'lidir; sunucudaki Node-RED onlara TCP 102 ile bağlanır (bağlantıyı yalnızca sunucu başlatır). PLC'ye yazma yapılmaz; sistem **salt okunurdur**.
 - **Edge watchdog:** Ingestion heartbeat'i izler; `edge_heartbeat_timeout_seconds` (30 sn) boyunca heartbeat gelmezse `edge` olayıyla arayüzde uyarı gösterilir. Makinelerin `offline` durumu ise makine bazında belirlenir (status mesajı veya telemetri zaman aşımı); böylece edge'in tamamen düşmesi ile tek bir PLC'nin kopması ayırt edilir.
 - **EMQX:** Anonim erişim kapalı. Servis başına kullanıcı ve ACL: Node-RED yalnızca `factory/#` yayınlayabilir; ingestion yalnızca abone olabilir. Üretimde TLS (8883).
 - **Node-RED:** `adminAuth` açık; editör ve Admin API yalnızca iç ağdan erişilebilir. API servisi Admin API'ye servis hesabıyla bağlanır.
@@ -415,11 +416,11 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 6 | Sağlamlaştırma | TLS, retention/partition job'ları, uçtan uca testler, dokümantasyon |
 | 7 | Saha doğrulaması | Fiziksel S7-1200/1500 test PLC'si ile bağlantı, PLC bağlantı testi uç noktası, gerçek adreslerle akış doğrulaması |
 | 8 | Fabrika seviyesi ve vardiya planlaması — **uygulandı (2026-11-18, V006)** | `sites`, `areas.site_id`; tekil makine = `is_standalone` tek makineli hat; vardiyalar fabrika bazında ve sürümlü (`shift_versions`); çalışma düzenleri; hat planı (`line_plans`, planlama birimi hat; varsayılan düzen = süresiz kayıt); `machine_shifts` kaldırıldı. Ekranlar: konfigüratörde fabrika seviyesi ve tekil makine, Tanımlar → Vardiyalar'da sürümler ve çalışma düzenleri, yeni **Vardiya planı** ekranı, raporlarda fabrika kapsamı (tek fabrikada gizli), canlı panelde fabrika başına vardiya. Fabrika bazında yetki ve saat dilimi gerekmedi (her fabrika ayrı sunucu, Buzdolabı 1 + 2 aynı sunucuda ortak yetkiyle; hepsi Türkiye'de). UNS topic'i değişmedi. Sahaya boş veritabanıyla kurulur: Buzdolabı 2 hiyerarşisi `b2-` slug'larıyla yeniden tanımlanır, Mekanik'in akışı yeniden dağıtılır. **Sonraya bırakılanlar:** istisnalar (bayram/tatil "üretim yok", fazla mesai "ek vardiya") planın üstüne ayrı bir katman olarak eklenir. **Ayrı iş (montaj bandı devreye girmeden önce):** seri hatta hat OEE'si hattın çıkışına (son istasyon sayacı, darboğaz çevrimi) göre hesaplanmalı; şu an makine toplamı alınıyor. |
-| 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **taslak (2026-11-25)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
+| 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **uygulanıyor (2026-11-26, V008)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 
-> **Durum: taslak, uygulanmadı.** Kesinleşen kısımlar uygulama sırasında §1, §7 ve §8'e taşınır.
+> **Durum (2026-11-26):** Edge türleri, türe göre MQTT/kimlik ayarları, arayüz ve dokümanlar uygulandı (V008); §1, §7.1 ve §8 güncellendi. **Kalanlar:** PLC bağlantı testi uç noktası ve sahada pilot.
 
 **Karar (2026-11-25):** Yeni makine ve hatlarda PLC'lere fabrika ağından doğrudan erişilebiliyor; eski makineler ise HUBBOX arkasında kalıyor. Bu yüzden iki yol **aynı kurulumda birlikte** kullanılır. Hangi yolun kullanılacağı makine bazında seçilir, çünkü atama zaten `machine_plc_configs.edge_id` ile yapılıyor.
 

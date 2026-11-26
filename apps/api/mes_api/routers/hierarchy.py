@@ -233,7 +233,7 @@ ScrapSource = Literal["plc", "manual"]
 
 class PlcConfigIn(BaseModel):
     protocol: Literal["s7"] = "s7"
-    # PLC'yi okuyan edge (ör. makinenin HUBBOX'ı). Boşsa ve tek aktif edge varsa o atanır.
+    # PLC'yi okuyan edge (makinenin HUBBOX'ı veya sunucudaki yerel edge). Boşsa ve tek aktif edge varsa o atanır.
     edge_id: int | None = None
     host: str = Field(max_length=253, description="IP adresi veya ana bilgisayar adı; port ve şema (http://) yazılmaz")
     port: int = Field(default=102, ge=1, le=65535)
@@ -361,7 +361,7 @@ def _resolve_edge(conn: pymssql.Connection, edge_id: int | None) -> int:
     if len(active) == 1:
         return int(active[0]["id"])
     raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
-                        "PLC'yi okuyacak edge'i (HUBBOX) seçin" if active else "Önce bir edge (HUBBOX) tanımlayın")
+                        "PLC'yi okuyacak edge'i (HUBBOX veya sunucu) seçin" if active else "Önce bir edge (HUBBOX veya sunucu) tanımlayın")
 
 
 def _save_plc(conn: pymssql.Connection, machine_id: int, cfg: PlcConfigIn, user_id: int) -> None:

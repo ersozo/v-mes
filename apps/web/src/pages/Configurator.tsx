@@ -7,6 +7,7 @@ import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, P
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { dateTime, num } from "../lib/format";
+import { EDGE_KIND_LABEL } from "../lib/types";
 import type { DeployResult, Deployment, Edge, FlowPreview, HierarchyArea, Line, MachineDetail, MachineUsage, PlcConfig, Site, Tag, TagRole } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
@@ -387,11 +388,13 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
         <h3 className="mb-1 font-semibold">PLC bağlantısı (Siemens S7)</h3>
         <p className="mb-3 text-[12px] text-muted">S7-1200/1500: rack 0, slot 1. Okunan DB'lerde "Optimized block access" kapalı ve CPU'da PUT/GET erişimi açık olmalı.</p>
         <div className="mb-4 max-w-md">
-          <Field label="Edge (PLC'yi okuyan gateway)" hint="PLC adresi, bu edge'in kendi makine ağına göredir (ör. her HUBBOX'ta 192.168.10.1 olabilir)">
+          <Field label="Edge (PLC'yi okuyan Node-RED)" hint={(edges.data ?? []).find((e) => e.id === plc.edge_id)?.kind === "local"
+            ? "Doğrudan erişim: PLC adresi fabrika ağındaki benzersiz IP'dir ve sunucudan TCP 102 ile erişilebilir olmalıdır"
+            : "HUBBOX: PLC adresi HUBBOX'ın kendi makine ağına göredir (ör. her HUBBOX'ta 192.168.10.1 olabilir)"}>
             {(fid) => (
               <Select id={fid} value={plc.edge_id ?? ""} onChange={(e) => setPlc({ ...plc, edge_id: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">Edge seçin…</option>
-                {(edges.data ?? []).map((e) => <option key={e.id} value={e.id} disabled={!e.is_active}>{e.name} ({e.code}){e.is_active ? "" : " — pasif"}</option>)}
+                {(edges.data ?? []).map((e) => <option key={e.id} value={e.id} disabled={!e.is_active}>{e.name} ({e.code}) · {EDGE_KIND_LABEL[e.kind]}{e.is_active ? "" : " — pasif"}</option>)}
               </Select>
             )}
           </Field>
@@ -578,7 +581,7 @@ function DeleteMachineDialog({ open, onClose, machine, onDeleted }: { open: bool
               )}
             </>
           )}
-          {machine.has_plc_config && <p className="text-[12px] text-muted">Makine dağıtılmışsa sildikten sonra edge'i yeniden dağıtın; aksi hâlde HUBBOX PLC'yi okumaya devam eder.</p>}
+          {machine.has_plc_config && <p className="text-[12px] text-muted">Makine dağıtılmışsa sildikten sonra edge'i yeniden dağıtın; aksi hâlde edge PLC'yi okumaya devam eder.</p>}
         </div>
       )}
     </Dialog>
@@ -653,9 +656,9 @@ function DeployPanel() {
             return (
               <li key={e.edge_id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-[13px]">
                 <span className="font-mono font-medium">{e.code}</span>
-                <span className="text-muted">{e.machine_count} makine</span>
+                <span className="text-muted">{EDGE_KIND_LABEL[e.kind]} · {e.machine_count} makine</span>
                 {e.error ? (
-                  <Badge tone="critical"><AlertTriangle className="size-3.5" /> erişilemiyor</Badge>
+                  <Badge tone="critical"><span title={e.error} className="inline-flex items-center gap-1"><AlertTriangle className="size-3.5" /> {e.error.startsWith("MQTT ayarı") ? "ayar eksik" : "erişilemiyor"}</span></Badge>
                 ) : e.diff?.has_changes ? (
                   <span className="flex flex-wrap gap-1">
                     {e.diff.added.map((t) => <Badge key={t} tone="good">+ {label(t)}</Badge>)}
