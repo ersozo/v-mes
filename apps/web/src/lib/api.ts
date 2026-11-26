@@ -51,8 +51,12 @@ async function parseError(res: Response): Promise<ApiError> {
     else if (Array.isArray(detail)) {
       message = detail
         .map((d: { loc?: unknown[]; msg?: string }) => {
-          const field = (d.loc ?? []).filter((x) => x !== "body").join(".");
-          return `${field ? field + ": " : ""}${(d.msg ?? "").replace(/^Value error, /, "")}`;
+          const msg = (d.msg ?? "").replace(/^Value error, /, "");
+          const loc = (d.loc ?? []).filter((x) => x !== "body" && x !== "plc");
+          // Tag hataları tag adını zaten içerir ("ad": …); "tags.0" yerine sıra numarası
+          const tagIdx = loc[0] === "tags" && typeof loc[1] === "number" ? loc[1] : null;
+          const field = tagIdx !== null ? (msg.startsWith('"') ? "" : `${tagIdx + 1}. tag`) : loc.join(".");
+          return `${field ? field + ": " : ""}${msg}`;
         })
         .join("\n");
     }

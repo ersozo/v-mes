@@ -140,7 +140,7 @@ export const tagDefinitionSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["address"],
-        message: `"${tag.role}" rolü için ${parsed.value.type} tipi uygun değil. Uygun tipler: ${[...allowed].join(", ")}`,
+        message: `"${tag.name}": "${tag.role}" rolü için ${parsed.value.type} tipi uygun değil. Uygun tipler: ${[...allowed].join(", ")}`,
       });
     }
     if ((tag.station === undefined) !== (tag.station_signal === undefined)) {
@@ -151,7 +151,9 @@ export const tagDefinitionSchema = z
         ctx.addIssue({
           code: "custom",
           path: ["station_signal"],
-          message: `"${tag.station_signal}" istasyon sinyali için ${parsed.value.type} tipi uygun değil. Uygun tipler: ${[...types].join(", ")}`,
+          message:
+            `"${tag.name}": İstasyon sütunu istasyonun koşu biti içindir ve ${[...types].join("/")} (bit) tipinde olmalı; ` +
+            `${parsed.value.type} tipi uygun değil. Bu tag koşu biti değilse İstasyon kutusunu boşaltın.`,
         });
       }
     }

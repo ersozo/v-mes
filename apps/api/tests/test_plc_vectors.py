@@ -55,3 +55,13 @@ def test_address_is_normalized_and_overlaps_found():
             TagDefinition(name="low", address="DB1,W2", role="process")]
     assert tags[0].address == "DB1,DINT0"
     assert find_overlapping_tags(tags) == [("count", "low")]
+
+
+def test_messages_name_the_tag_and_explain_station_column():
+    # Sahada: sayaç tag'ine istasyon numarası girilince ekranda yalnızca "plc.tags.0: running istasyon sinyali…" görünüyordu
+    with pytest.raises(ValueError) as exc:
+        TagDefinition(name="ist5_sayac", address="DB200,WORD956", role="total_count", station=5, station_signal="running")
+    msg = str(exc.value)
+    assert '"ist5_sayac"' in msg and "İstasyon kutusunu boşaltın" in msg and "WORD tipi uygun değil" in msg
+    with pytest.raises(ValueError, match='"sayac": "total_count" rolü için INT tipi uygun değil'):
+        TagDefinition(name="sayac", address="DB1,INT0", role="total_count")

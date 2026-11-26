@@ -111,7 +111,7 @@ class TagDefinition(BaseModel):
         allowed = _ROLE_TYPES[self.role]
         if addr.type not in allowed:
             raise ValueError(
-                f'"{self.role}" rolü için {addr.type} tipi uygun değil. Uygun tipler: {", ".join(sorted(allowed))}'
+                f'"{self.name}": "{self.role}" rolü için {addr.type} tipi uygun değil. Uygun tipler: {", ".join(sorted(allowed))}'
             )
         if (self.station is None) != (self.station_signal is None):
             raise ValueError("istasyon numarası ve istasyon sinyali birlikte verilmeli")
@@ -119,7 +119,8 @@ class TagDefinition(BaseModel):
             types = _STATION_SIGNAL_TYPES[self.station_signal]
             if addr.type not in types:
                 raise ValueError(
-                    f'"{self.station_signal}" istasyon sinyali için {addr.type} tipi uygun değil. Uygun tipler: {", ".join(sorted(types))}'
+                    f'"{self.name}": İstasyon sütunu istasyonun koşu biti içindir ve {"/".join(sorted(types))} (bit) tipinde olmalı; '
+                    f'{addr.type} tipi uygun değil. Bu tag koşu biti değilse İstasyon kutusunu boşaltın.'
                 )
         # Kanonik biçimde sakla: "db1,di4" → "DB1,DINT4"
         self.address = addr.format()

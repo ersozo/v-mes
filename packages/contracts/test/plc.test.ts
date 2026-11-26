@@ -46,6 +46,12 @@ describe("tag tanımları", () => {
     expect(tagDefinitionSchema.safeParse({ name: "temp", address: "DB1,REAL8", role: "process", unit: "°C" }).success).toBe(true);
   });
 
+  it("hata mesajı tag adını verir; istasyon sütunu yalnızca koşu biti içindir", () => {
+    const r = tagDefinitionSchema.safeParse({ name: "ist5_sayac", address: "DB200,WORD956", role: "total_count", station: 5, station_signal: "running" });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toMatch(/^"ist5_sayac": İstasyon sütunu .* İstasyon kutusunu boşaltın\.$/);
+  });
+
   it("tekrarlanan isim ve tekil rolleri reddeder, process rolü tekrarlanabilir", () => {
     const dupName = tagListSchema.safeParse([
       { name: "a", address: "DB1,DINT0", role: "total_count" },
