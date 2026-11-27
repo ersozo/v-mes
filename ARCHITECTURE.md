@@ -417,6 +417,7 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 7 | Saha doğrulaması | Fiziksel S7-1200/1500 test PLC'si ile bağlantı, PLC bağlantı testi uç noktası, gerçek adreslerle akış doğrulaması |
 | 8 | Fabrika seviyesi ve vardiya planlaması — **uygulandı (2026-11-18, V006)** | `sites`, `areas.site_id`; tekil makine = `is_standalone` tek makineli hat; vardiyalar fabrika bazında ve sürümlü (`shift_versions`); çalışma düzenleri; hat planı (`line_plans`, planlama birimi hat; varsayılan düzen = süresiz kayıt); `machine_shifts` kaldırıldı. Ekranlar: konfigüratörde fabrika seviyesi ve tekil makine, Tanımlar → Vardiyalar'da sürümler ve çalışma düzenleri, yeni **Vardiya planı** ekranı, raporlarda fabrika kapsamı (tek fabrikada gizli), canlı panelde fabrika başına vardiya. Fabrika bazında yetki ve saat dilimi gerekmedi (her fabrika ayrı sunucu, Buzdolabı 1 + 2 aynı sunucuda ortak yetkiyle; hepsi Türkiye'de). UNS topic'i değişmedi. Sahaya boş veritabanıyla kurulur: Buzdolabı 2 hiyerarşisi `b2-` slug'larıyla yeniden tanımlanır, Mekanik'in akışı yeniden dağıtılır. **Sonraya bırakılanlar:** istisnalar (bayram/tatil "üretim yok", fazla mesai "ek vardiya") planın üstüne ayrı bir katman olarak eklenir. **Ayrı iş (montaj bandı devreye girmeden önce):** seri hatta hat OEE'si hattın çıkışına (son istasyon sayacı, darboğaz çevrimi) göre hesaplanmalı; şu an makine toplamı alınıyor. |
 | 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **uygulanıyor (2026-11-26, V008)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
+| 10 | PLC arıza kodundan otomatik duruş nedeni — **taslak (2026-11-27)** | Bkz. §14.2. Yeni tag rolü `fault_code`; makineye özel kod → duruş nedeni listesi (`machine_fault_codes`, TIA'dan içe aktarılır); ingestion duruş kaydını açarken kodu yazar ve eşlenmişse nedeni atar (`reason_source = plc`); operatör değiştirebilir. |
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 
@@ -494,3 +495,82 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 - IT, sunucu VLAN'ından yeni hatların PLC ağına TCP 102 izni verecek mi? Yoksa OT tarafında ayrı bir edge mi isteyecek?
 - Kurulum başına doğrudan erişilecek PLC sayısı nedir (yük tahmini)?
 - Bu PLC'leri okuyan başka sistemler (SCADA vb.) var mı?
+
+### 14.2. Aşama 10 taslağı — PLC arıza kodundan otomatik duruş nedeni
+
+> **Durum (2026-11-27):** Taslak. Uygulama sırası en altta.
+
+**Amaç:** Bazı makinelerde PLC, duruşun nedenini bir arıza kodu olarak veriyor. Bu kod ile duruş nedeni operatörün elle girmesi yerine otomatik atanır. Operatör yalnızca eşlenmemiş kodlarda ve PLC'nin yanlış söylediği durumlarda müdahale eder.
+
+**Kararlar (2026-11-27):**
+- **Sinyal biçimi:** İlk aşamada **sayısal arıza kodu** (tek tag; 0 = arıza yok). Arıza bitleri (her biri ayrı Bool, bit → neden) sonraya bırakıldı; aynı veri modeline eklenebilir.
+- **Eşleme kapsamı:** **Makineye özel** kod listesi. Aynı PLC programını kullanan makineler için "başka makineden kopyala" yeterli; ortak liste şablonu gerekirse sonra eklenir.
+- **Açıklamalar:** Kod açıklamaları TIA'dan içe aktarılır (bkz. Konfigüratör).
+- **Operatör düzeltmesi:** PLC'nin atadığı nedeni operatör **değiştirebilir**. Ham kod kayıtta kalır, böylece PLC ile operatörün ayrıştığı durumlar ölçülebilir.
+
+#### Veri modeli (V009, taslak)
+- **Yeni tag rolü `fault_code`:** BYTE, INT, WORD veya DINT; makinede en fazla bir tane; isteğe bağlı. Çalışma durumunu etkilemez: durum yine `running` / `state_code` / sayaçtan gelir (§6 madde 4), arıza kodu yalnızca nedeni belirler. Kurallar `packages/contracts/src/plc.ts` ve test vektörlerine eklenir.
+- **`machine_fault_codes`:** `machine_id`, `code` (int), `plc_text` (nvarchar, TIA'daki açıklama), `reason_id` (NULL = kod biliniyor ama henüz bir nedene bağlanmadı), `updated_at`, `updated_by`. Birincil anahtar `(machine_id, code)`. `code = 0` kaydedilemez.
+- **`downtime_logs` ek sütunları:**
+  - `plc_fault_code int NULL`: duruş için seçilen ham kod. Operatör nedeni değiştirse de korunur.
+  - `reason_source varchar(16) NULL`, `CHECK IN ('plc','operator')`. Nedeni boş kayıtta NULL. Mevcut kayıtlarda nedeni dolu olanlar `operator` yapılır.
+- `state_code` rolü değişmez. **Açık konu:** makinede `fault_code` yoksa `state_code`'un 0 ve 1 dışındaki değerleri arıza kodu sayılabilir; bu ek ancak böyle bir makine çıkarsa yapılır.
+
+#### Ingestion: kod seçimi ve atama
+- Makine başına arıza kodu değişimleri (zaman, değer) son birkaç dakika için bellekte tutulur. Değer zaten telemetriyle `machine_telemetry`'ye yazıldığı için ayrıca saklanmaz.
+- Duruş kaydı, duruş başladıktan `min_downtime_seconds` sonra açılır (§6 madde 4). O ana kadar kod okunmuş olur; kayıt **nedeniyle birlikte** açılır, sonradan güncelleme gerekmez.
+- **Kod seçimi (ilk sinyal ilkesi):**
+  1. Duruş anında (±5 sn tolerans) aktif olan sıfır dışı kod varsa o alınır.
+  2. Yoksa duruştan sonraki ilk 30 sn içinde ilk görünen sıfır dışı kod alınır.
+  3. Yoksa kod yoktur.
+  Duruş sırasında kodun değişmesi nedeni değiştirmez: ilk arıza çoğu zaman ikincil alarmları tetikler. Duruş kod değişiminde bölünmez. Süreler (`FAULT_PRE_SECONDS=5`, `FAULT_POST_SECONDS=30`) ayardır; `FAULT_POST_SECONDS` `min_downtime_seconds`'tan büyük olamaz, yoksa kayıt açıldığında pencere henüz kapanmamış olur.
+- **Eşleme SQL'de yapılır:** Ingestion yalnızca kodu yazar. `INSERT` aynı ifadede `machine_fault_codes`'tan `reason_id`'yi okur ve bulursa `reason_source = 'plc'` yazar. Eşleme tablosu değişince ingestion'ın yeniden yüklenmesi gerekmez.
+- Kod yoksa veya eşlenmemişse neden boş kalır ve operatöre sorulur (bugünkü davranış). Ham kod yine yazılır.
+- Mikro duruşlar kayıt açmadığı için neden almaz (değişiklik yok).
+- `downtime_opened` canlı olayına `reason_id` ve `plc_fault_code` eklenir.
+
+#### Konfigüratör
+- Tag tablosunda yeni rol: **Arıza kodu**.
+- Makine için yeni bölüm **Arıza kodları:** Kod / PLC açıklaması / Duruş nedeni (seçim) tablosu; satır ekleme/silme; **Başka makineden kopyala**.
+- **TIA'dan içe aktarma:** Tag içe aktarmanın kaynakları (yapıştırma, xlsx/csv, yazdırılmış PDF) kullanılır. Kod ve açıklama sütunları içerikten tanınır (tamsayı sütunu + metin sütunu). Aralık satırları (ör. 10–14 aynı metin) koda açılır; en fazla 1000 kod. İçe aktarma yalnızca kod ve açıklamayı doldurur; nedenler elle seçilir. Mevcut kodların nedeni korunur, açıklaması güncellenir.
+- **Geriye dönük uygulama:** Kayıtta, yeni eşlenen kodlar için "bu kodu taşıyan, nedeni atanmamış son N gündeki duruşlara da uygula" seçeneği. Yalnızca nedeni boş kayıtlara dokunur; `reason_source = 'plc'` yazar.
+- Duruş nedenleri kataloğu (`downtime_reasons`) global kalır; birden çok PLC kodu aynı nedene bağlanabilir (ör. 12 ve 13 → "Pnömatik arıza").
+
+#### API (taslak)
+```
+GET  /api/machines/{id}/fault-codes
+PUT  /api/machines/{id}/fault-codes            (tüm liste; engineer+)
+POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {codes, days}; etkilenen kayıt sayısı döner)
+POST /api/plc/fault-codes/import               (dosya/metin → kod + açıklama önerileri; hiçbir şey kaydedilmez)
+```
+- Neden atama uç noktası (`PATCH /api/downtimes/{id}`, operatör+) `reason_source = 'operator'` yazar; neden kaldırılırsa NULL.
+- Operatör ekranı yanıtına son 8 saatteki PLC atamalı duruşlar eklenir (düzeltme için).
+
+#### Ekranlar
+- **Operatör ekranı:** PLC'nin atadığı duruşlar **"PLC"** rozetiyle listelenir ve dokunarak değiştirilebilir. Eşlenmemiş kodlu duruşlarda neden seçiminin üstünde "PLC kodu 47 — Hava basıncı düşük" gösterilir.
+- **Makine detayı:** "Eşlenmemiş PLC kodları": kod, açıklama (varsa), kaç kez, toplam süre; konfigüratördeki listeye bağlantı.
+- **Duruş listesi / zaman çizelgesi:** Neden kaynağı (PLC / operatör) ve ham kod gösterilir.
+- **Raporlar:** Pareto değişmez (nedeni dolu duruşlar zaten girer). Ek gösterge: PLC atamalı duruşlardan operatörün değiştirdiği oran (eşleme kalitesi).
+
+#### Simülatör ve testler
+- Simülatöre arıza kodu senaryosu: rastgele duruşlarda kod yazılır (bazıları duruştan birkaç saniye sonra, bazıları eşlenmemiş).
+- Testler: contracts kuralları; ingestion kod seçimi (duruş anında aktif kod, sonradan gelen kod, kod yok, ikincil alarm, mikro duruş); SQL eşleme; API entegrasyon (liste, kopyalama, içe aktarma, geriye dönük uygulama, operatör düzeltmesi); e2e.
+
+#### PLC gereksinimi
+- Arıza kodu, **arıza resetlenene kadar** PLC'de kalmalıdır (en az birkaç `poll_ms`). Edge PLC'yi `poll_ms` aralığıyla okuduğu için bundan kısa süren bir kod kaçırılabilir. Kod anlık görünüp sıfırlanıyorsa PLC programında reset gelene kadar tutulmalıdır.
+- Kod tag'i diğer tag'ler gibi optimize edilmemiş bir DB'de olmalıdır (§7.2).
+
+#### Uygulama sırası
+1. Bu taslak.
+2. V009, contracts ve ingestion: kodlar kaydedilir, eşlenenler otomatik atanır.
+3. API ve konfigüratör: kod listesi, içe aktarma, kopyalama, geriye dönük uygulama.
+4. Operatör ekranı, makine detayı, simülatör, e2e, dokümanlar (§5.2, §6, `YENI-MAKINE-EKLEME.md`).
+
+#### Sonraya bırakılanlar
+- Arıza bitleri (bit → neden) ve aynı anda birden çok aktif arıza.
+- Makineler arası ortak kod listesi şablonu.
+- Duruşu kod değişiminde alt duruşlara bölmek.
+
+#### Açık sorular
+- TIA'daki açıklamaların kaynağı ve biçimi: PLC *Text list*, HMI (WinCC) alarm listesi veya ayrı bir tablo? İçe aktarma ilk örneğe göre doğrulanmalı.
+- Pilot makinelerde kod PLC'de reset gelene kadar kalıyor mu?
