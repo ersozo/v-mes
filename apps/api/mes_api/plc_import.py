@@ -18,6 +18,8 @@ import re
 import unicodedata
 from dataclasses import asdict, dataclass
 
+from mes_api.plc import MAX_ARRAY_LENGTH
+
 MAX_ROWS = 5000
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -43,6 +45,7 @@ _UNSUPPORTED: dict[str, str] = {
 _OFFSET_RE = re.compile(r"^(\d{1,5})\.([0-7])$")
 _DB_RE = re.compile(r"^%?db\s*(\d{1,5})(?:\b|\.|$)", re.IGNORECASE)
 _ARRAY_RE = re.compile(r"^array\s*\[.*\]\s*of\s+(.+)$", re.IGNORECASE)
+_ARRAY_BOUNDS_RE = re.compile(r"^array\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]", re.IGNORECASE)
 _STRING_RE = re.compile(r"^w?string(\s*\[\d+\])?$", re.IGNORECASE)
 _HEADER_WORDS = {"static", "input", "output", "inout", "temp", "constant", "name", "ad", "data type", "datatype", "offset", "ofset", "type"}
 
@@ -138,6 +141,24 @@ def _entries_from_rows(rows: list[list[object]]) -> tuple[list[tuple[int, str, s
     return entries, detected_db
 
 
+def _word_array_row(line: int, path: str, tia_type: str, offset: str, db: int | None) -> ImportRow:
+    """Tek boyutlu Word/Int dizisi → alarm bitleri tag'i (DB10,WORD0.32). Alarm dizileri genelde böyle tutulur."""
+    bounds = _ARRAY_BOUNDS_RE.match(tia_type)
+    off = _OFFSET_RE.match(offset)
+    if not bounds or "," in tia_type.split("]")[0] or not off:
+        return ImportRow(line, path, suggest_name(path), tia_type, offset, None, False,
+                         "Dizi sınırları okunamadı (çok boyutlu veya sabitli dizi); elemanları ayrı satırlar olarak dışa aktarın")
+    count = int(bounds.group(2)) - int(bounds.group(1)) + 1
+    byte, bit = (int(x) for x in off.groups())
+    if count < 1 or count > MAX_ARRAY_LENGTH or bit != 0:
+        return ImportRow(line, path, suggest_name(path), tia_type, offset, None, False,
+                         f"Dizi en fazla {MAX_ARRAY_LENGTH} elemanlı olabilir")
+    s7 = "INT" if _ARRAY_RE.match(tia_type).group(1).strip().lower() == "int" else "WORD"  # type: ignore[union-attr]
+    address = None if db is None else f"DB{db},{s7}{byte}" + (f".{count}" if count > 1 else "")
+    return ImportRow(line, path, suggest_name(path), tia_type, offset, address, address is not None,
+                     None if db else "DB numarası bulunamadı — içe aktarma ekranında girin", "alarm_bits_candidate")
+
+
 def parse_rows(rows: list[list[object]], db_number: int | None = None) -> dict:
     entries, detected_db = _entries_from_rows(rows)
     warnings = [f"İlk {MAX_ROWS} satır işlendi"] if len(rows) > MAX_ROWS else []
@@ -155,6 +176,9 @@ def parse_entries(entries: list[tuple[int, str, str | None, str]], db_number: in
             elem = _ARRAY_RE.match(tia_type or "").group(1).strip().lower()  # type: ignore[union-attr]
             if elem == "struct":
                 continue   # elemanları ayrı Struct satırları olarak gelir
+            if elem in ("word", "int", "uint"):
+                out.append(_word_array_row(i, path, tia_type or "", offset, db_number or detected_db))
+                continue
             out.append(ImportRow(i, path, suggest_name(path), tia_type, offset, None, False,
                                  "Dizi: elemanları ayrı satırlar olarak dışa aktarın"))
             continue

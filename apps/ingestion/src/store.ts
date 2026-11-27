@@ -6,6 +6,7 @@ import { COUNTER_MODULUS } from "./counters.js";
 import type { Config } from "./config.js";
 import type { BucketDelta, CounterRole, StateRow } from "./counters.js";
 import type { MachineState } from "./state.js";
+import { bitKeyOfAddress, EMPTY_FAULT_CODES, type FaultCodeMap } from "./faults.js";
 
 export interface MachineRecord {
   id: number;
@@ -22,6 +23,8 @@ export interface MachineRecord {
   tagRoles: Map<string, TagRole>;
   /** sayaç tag adı → işaretsiz tipin değer aralığı (taşma hesabı; yalnızca WORD/DWORD) */
   counterModulus: Map<string, number>;
+  /** Kod listesinden alarm biti eşlemesi ve duruşa sayılmayan kodlar (§14.2) */
+  faultCodes: FaultCodeMap;
 }
 
 export interface PlantSettings {
@@ -81,6 +84,7 @@ export class Store {
       JOIN dbo.edges e ON e.id = c.edge_id
       WHERE m.is_active = 1`);
 
+    const faultCodes = await this.loadFaultCodes();
     const machines: MachineRecord[] = [];
     const invalid: { code: string; error: string }[] = [];
     for (const row of r.recordset) {
@@ -109,9 +113,26 @@ export class Store {
             return mod ? [[t.name, mod] as [string, number]] : [];
           }),
         ),
+        faultCodes: faultCodes.get(row.id) ?? EMPTY_FAULT_CODES,
       });
     }
     return { machines, invalid };
+  }
+
+  /** Makine → alarm biti eşlemesi ve duruşa sayılmayan kodlar. Eşlemenin nedeni SQL'de çözülür (openDowntime). */
+  private async loadFaultCodes(): Promise<Map<number, FaultCodeMap>> {
+    const r = await this.pool.request().query(`
+      SELECT machine_id, code, bit_address, counts_as_stop FROM dbo.machine_fault_codes
+      WHERE bit_address IS NOT NULL OR counts_as_stop = 0`);
+    const out = new Map<number, { bits: Map<string, number>; ignored: Set<number> }>();
+    for (const row of r.recordset) {
+      let m = out.get(row.machine_id);
+      if (!m) out.set(row.machine_id, (m = { bits: new Map(), ignored: new Set() }));
+      const key = row.bit_address ? bitKeyOfAddress(row.bit_address) : null;
+      if (key) m.bits.set(key, row.code);
+      if (!row.counts_as_stop) m.ignored.add(row.code);
+    }
+    return out;
   }
 
   async loadSettings(): Promise<PlantSettings> {

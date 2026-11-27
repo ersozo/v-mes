@@ -8,6 +8,8 @@ DB1 düzeni (S7-1200/1500, optimize edilmemiş blok) — db/seed ile aynı:
     DBD12  REAL  proses sinyali 1
     DBD16  REAL  proses sinyali 2
     DBX20.0 … BOOL  istasyon koşu bitleri (yalnızca seri istasyonlu makinelerde; 1. istasyon 20.0, 9. istasyon 21.0)
+    DBW24 … DBW30  Array[0..3] of WORD  alarm bitleri (WinCC discrete alarms gibi; tetik biti n → word n//16,
+                   word içi bit n%16; Siemens word'ünde yüksek bayt önce: bit 8 = DBX24.0, bit 0 = DBX25.0)
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from dataclasses import dataclass, field
 
 from snap7 import util
 
-DB_SIZE = 22
+DB_SIZE = 32
 OFFSET_TOTAL = 0
 OFFSET_SCRAP = 4
 OFFSET_RUNNING = 8
@@ -25,10 +27,16 @@ OFFSET_STATE = 10
 OFFSET_PROCESS = (12, 16)
 OFFSET_STATIONS = 20
 MAX_STATIONS = 16
+OFFSET_ALARMS = 24
+ALARM_WORDS = 4
 
 STATE_IDLE = 0
 STATE_RUNNING = 1
 STOP_CODES = (101, 102, 103, 104)  # mekanik, elektrik, malzeme, operatör
+# Duruş koduna karşılık gelen alarm biti (WinCC tetik biti; dev seed'deki kod listesiyle aynı). 104 (operatör) alarmsız.
+STOP_ALARMS = {101: 8, 102: 9, 103: 10}
+# Duruşa yol açmayan uyarı (ör. yağ seviyesi düşük): çalışırken ara sıra birkaç dakika aktif olur (warnings_per_hour)
+WARNING_ALARM = 16
 
 DINT_MAX = 2**31 - 1
 
@@ -120,6 +128,7 @@ class MachineConfig:
     process: list[ProcessSignal] = field(default_factory=list)
     # Doluysa üretim adedi son istasyondan çıkan parçalardır (ideal_cycle_seconds/speed_factor yerine)
     station_cycles: list[float] = field(default_factory=list)
+    warnings_per_hour: float = 0.0      # duruşa yol açmayan uyarı alarmı (WARNING_ALARM) sıklığı
 
 
 @dataclass
@@ -135,6 +144,8 @@ class MachineModel:
     _progress: float = 0.0
     process_values: list[float] = field(default_factory=list)
     stations: StationLine | None = None
+    alarms: set[int] = field(default_factory=set)   # aktif alarm tetik bitleri (0 … 16*ALARM_WORDS-1)
+    warning_remaining: float = 0.0
 
     def __post_init__(self) -> None:
         self.total_count = self.config.initial_count
@@ -144,18 +155,23 @@ class MachineModel:
             self.stations = StationLine(list(self.config.station_cycles))
 
     # --- dış komutlar -------------------------------------------------------
-    def force_stop(self, seconds: float | None, code: int = 101) -> None:
-        """``seconds`` None ise ``resume`` çağrılana kadar durur."""
+    def force_stop(self, seconds: float | None, code: int = 101, alarm: int | None = None) -> None:
+        """``seconds`` None ise ``resume`` çağrılana kadar durur. ``alarm`` verilmezse koda karşılık gelen alarm biti."""
         self.running = False
         self.state_code = code
         self.forced_stop = seconds is None
         self.stop_remaining = seconds or 0.0
+        bit = alarm if alarm is not None else STOP_ALARMS.get(code)
+        if bit is not None and 0 <= bit < 16 * ALARM_WORDS:
+            self.alarms.add(bit)
 
     def resume(self) -> None:
+        """Arıza resetlenir: duruş alarmları silinir (uyarı sürebilir)."""
         self.forced_stop = False
         self.stop_remaining = 0.0
         self.running = True
         self.state_code = STATE_RUNNING
+        self.alarms = {WARNING_ALARM} if self.warning_remaining > 0 else set()
 
     def reset_counters(self) -> None:
         """PLC'de sayaç sıfırlanmasını taklit eder."""
@@ -189,6 +205,16 @@ class MachineModel:
 
         for i, signal in enumerate(cfg.process[: len(OFFSET_PROCESS)]):
             self.process_values[i] = signal.step(dt, self.running, self.rng)
+        self._step_warning(dt)
+
+    def _step_warning(self, dt: float) -> None:
+        if self.warning_remaining > 0:
+            self.warning_remaining -= dt
+            if self.warning_remaining <= 0:
+                self.alarms.discard(WARNING_ALARM)
+        elif self.running and self.config.warnings_per_hour > 0 and self.rng.random() < dt * self.config.warnings_per_hour / 3600:
+            self.warning_remaining = self.rng.uniform(120, 600)
+            self.alarms.add(WARNING_ALARM)
 
     def _maybe_start_random_stop(self, dt: float) -> None:
         cfg = self.config
@@ -210,3 +236,6 @@ class MachineModel:
         if self.stations is not None:
             for i, on in enumerate(self.stations.running):
                 util.set_bool(db, OFFSET_STATIONS + i // 8, i % 8, on)
+        for n in range(16 * ALARM_WORDS):
+            word, k = divmod(n, 16)
+            util.set_bool(db, OFFSET_ALARMS + 2 * word + (1 if k < 8 else 0), k % 8, n in self.alarms)

@@ -9,7 +9,7 @@ import {
 } from "@vmes/contracts";
 import type { Config } from "./config.js";
 import { CounterTracker, type CounterRole } from "./counters.js";
-import { FaultTracker, type FaultWindow } from "./faults.js";
+import { activeCodes, FaultTracker, type FaultWindow } from "./faults.js";
 import type { Logger } from "./logger.js";
 import type { MachineScope, Realtime } from "./realtime.js";
 import { StateEngine, type EngineEvent, type MachineProfile } from "./state.js";
@@ -55,6 +55,8 @@ export class Ingestor {
   private realtime: Realtime | null = null;
   /** edge_id → sunucu saati − edge saati (ms; pozitif = edge geride). Heartbeat'lerden, kayan ortalama. */
   private readonly clockSkew = new Map<string, number>();
+  /** Uyarısı verilmiş, listede olmayan alarm bitleri (makine → bit anahtarı) */
+  private readonly unknownAlarmBits = new Map<number, Set<string>>();
 
   private constructor(
     private readonly cfg: Config,
@@ -150,10 +152,11 @@ export class Ingestor {
 
     for (const [name, rawValue] of Object.entries(tm.data.tags)) {
       const value = tagValueToNumber(rawValue);
+      const role = machine.tagRoles.get(name);
+      if (role === "alarm_bits") continue; // alarm word'leri saklanmaz; aktif bitler "alarms" alanında gelir
       tags[name] = value;
       this.buffer.push({ machineId: machine.id, tag: name, ts, value });
 
-      const role = machine.tagRoles.get(name);
       if (role && COUNTER_ROLES.has(role)) {
         const obs = this.counters.observe(machine.id, role as CounterRole, value, ts, machine.counterModulus.get(name));
         if (obs?.event === "wrap") this.log.info({ machine: machine.code, tag: name, value, delta: obs.delta }, "sayaç taştı (normal)");
@@ -172,7 +175,8 @@ export class Ingestor {
       }
     }
     // Durum makinesinden önce: bu örnek bir duruş kaydı açtırırsa kod da hesaba katılır.
-    if (faultCode !== undefined) this.faults.observe(machine.id, ts, faultCode);
+    const codes = activeCodes(faultCode, tm.data.alarms, machine.faultCodes, (key) => this.warnUnknownAlarmBit(machine, key));
+    if (codes !== undefined) this.faults.observe(machine.id, ts, codes);
     // running tag'i varsa öncelikli; yoksa state_code = 1 çalışıyor demektir.
     if (running === undefined && stateCode !== undefined) running = stateCode === 1;
 
@@ -185,6 +189,17 @@ export class Ingestor {
     this.handleEvents(this.engine.onTelemetry(machine.id, ts, { running, countIncreased }, now));
 
     if (this.buffer.length >= this.cfg.FLUSH_MAX_ROWS) void this.flush();
+  }
+
+  /** Kod listesinde olmayan aktif alarm biti: makine ve bit başına bir kez uyarır. */
+  private warnUnknownAlarmBit(machine: MachineRecord, key: string): void {
+    let seen = this.unknownAlarmBits.get(machine.id);
+    if (!seen) this.unknownAlarmBits.set(machine.id, (seen = new Set()));
+    if (seen.has(key) || seen.size >= 1000) return;
+    seen.add(key);
+    const [db, bit] = key.split(":").map(Number) as [number, number];
+    this.log.warn({ machine: machine.code, address: `DB${db},X${Math.floor(bit / 8)}.${bit % 8}` },
+      "aktif alarm biti makinenin kod listesinde yok; duruş nedeni için kullanılmaz");
   }
 
   /**

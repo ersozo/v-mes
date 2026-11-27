@@ -2,7 +2,7 @@
 
 Kontrol API'si (geliştirme/test için, varsayılan port 8090):
     GET  /machines                          → anlık durum
-    POST /machines/{code}/stop?seconds=60   → duruş başlat (seconds yoksa süresiz)
+    POST /machines/{code}/stop?seconds=60   → duruş başlat (seconds yoksa süresiz; &code=102, &alarm=9 alarm biti)
     POST /machines/{code}/resume            → çalışmaya devam
     POST /machines/{code}/reset-counters    → sayaç sıfırlanması
     POST /machines/{code}/disconnect?seconds=20 → S7 sunucusunu geçici olarak kapat
@@ -86,6 +86,7 @@ class SimulatedPlc:
             "scrap_count": m.scrap_count,
             "process": [round(v, 2) for v in m.process_values],
             **({"stations_running": m.stations.running} if m.stations else {}),
+            "alarms": sorted(m.alarms),
         }
 
 
@@ -128,7 +129,8 @@ def make_handler(plcs: dict[str, SimulatedPlc]) -> type[BaseHTTPRequestHandler]:
             seconds = float(query["seconds"][0]) if "seconds" in query else None
             with plc.lock:
                 if action == "stop":
-                    plc.model.force_stop(seconds, code=int(query.get("code", ["101"])[0]))
+                    alarm = int(query["alarm"][0]) if "alarm" in query else None
+                    plc.model.force_stop(seconds, code=int(query.get("code", ["101"])[0]), alarm=alarm)
                 elif action == "resume":
                     plc.model.resume()
                 elif action == "reset-counters":

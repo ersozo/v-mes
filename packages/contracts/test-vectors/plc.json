@@ -9,9 +9,11 @@
       ["DB2,W10", { "db": 2, "type": "WORD", "offset": 10 }, "DB2,WORD10"],
       [" DB1,BYTE7 ", { "db": 1, "type": "BYTE", "offset": 7 }, "DB1,BYTE7"],
       ["DB65535,DW65535", { "db": 65535, "type": "DWORD", "offset": 65535 }, "DB65535,DWORD65535"],
-      ["DB3,I2", { "db": 3, "type": "INT", "offset": 2 }, "DB3,INT2"]
+      ["DB3,I2", { "db": 3, "type": "INT", "offset": 2 }, "DB3,INT2"],
+      ["DB10,WORD0.32", { "db": 10, "type": "WORD", "offset": 0, "count": 32 }, "DB10,WORD0.32"],
+      ["db10,w64.256", { "db": 10, "type": "WORD", "offset": 64, "count": 256 }, "DB10,WORD64.256"]
     ],
-    "invalid": ["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LREAL0", "", "DB65536,INT0", "DB1,INT65536", "DB1,CHAR0"]
+    "invalid": ["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LREAL0", "", "DB65536,INT0", "DB1,INT65536", "DB1,CHAR0", "DB1,WORD0.257", "DB1,WORD0.0", "DB1,X8.10"]
   },
   "tags": {
     "valid": [
@@ -23,13 +25,19 @@
       { "name": "ariza_kodu", "address": "DB200,BYTE20", "role": "fault_code" },
       { "name": "temp", "address": "DB1,REAL8", "role": "process", "unit": "°C" },
       { "name": "ist3_kosu", "address": "DB200,X912.2", "role": "process", "station": 3, "station_signal": "running" },
-      { "name": "running", "address": "DB200,X952.2", "role": "running", "station": 7, "station_signal": "running" }
+      { "name": "running", "address": "DB200,X952.2", "role": "running", "station": 7, "station_signal": "running" },
+      { "name": "alarms_general", "address": "DB10,WORD0.32", "role": "alarm_bits" },
+      { "name": "alarm_word1", "address": "DB10,INT64", "role": "alarm_bits" }
     ],
     "invalid": [
       { "name": "total_count", "address": "DB1,INT0", "role": "total_count" },
       { "name": "running", "address": "DB1,REAL8", "role": "running" },
       { "name": "ariza_kodu", "address": "DB200,X20.0", "role": "fault_code" },
       { "name": "ariza_kodu", "address": "DB200,REAL20", "role": "fault_code" },
+      { "name": "ariza_kodu", "address": "DB200,WORD20.2", "role": "fault_code" },
+      { "name": "alarms", "address": "DB10,DWORD0.4", "role": "alarm_bits" },
+      { "name": "alarms", "address": "DB10,X0.0", "role": "alarm_bits" },
+      { "name": "temps", "address": "DB10,REAL0.4", "role": "process" },
       { "name": "Total", "address": "DB1,DINT0", "role": "total_count" },
       { "name": "1abc", "address": "DB1,DINT0", "role": "process" },
       { "name": "x", "address": "DB1,DINT0", "role": "unknown" },
@@ -51,6 +59,11 @@
       [
         { "name": "a", "address": "DB1,X0.0", "role": "process", "station": 1, "station_signal": "running" },
         { "name": "b", "address": "DB1,X0.1", "role": "process", "station": 2, "station_signal": "running" }
+      ],
+      [
+        { "name": "a", "address": "DB1,DINT0", "role": "total_count" },
+        { "name": "alarms_1", "address": "DB10,WORD0.128", "role": "alarm_bits" },
+        { "name": "alarms_2", "address": "DB10,WORD256.128", "role": "alarm_bits" }
       ]
     ],
     "invalid": [
@@ -70,6 +83,11 @@
       [
         { "name": "a", "address": "DB1,WORD0", "role": "fault_code" },
         { "name": "b", "address": "DB1,WORD2", "role": "fault_code" }
+      ],
+      [
+        { "name": "a", "address": "DB1,DINT0", "role": "total_count" },
+        { "name": "alarms_1", "address": "DB10,WORD0.200", "role": "alarm_bits" },
+        { "name": "alarms_2", "address": "DB10,WORD400.57", "role": "alarm_bits" }
       ]
     ]
   }

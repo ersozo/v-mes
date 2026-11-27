@@ -15,7 +15,7 @@ interface ImportRow {
   address: string | null;
   supported: boolean;
   note: string | null;
-  suggested_role: "process" | "total_count_candidate" | "scrap_count_candidate" | "running_candidate" | "fault_code_candidate";
+  suggested_role: "process" | "total_count_candidate" | "scrap_count_candidate" | "running_candidate" | "fault_code_candidate" | "alarm_bits_candidate";
   suggested_station: number | null;
 }
 
@@ -32,6 +32,7 @@ const ROLE_OPTIONS: { value: TagRole; label: string }[] = [
   { value: "running", label: "Çalışıyor bit'i" },
   { value: "state_code", label: "Durum kodu" },
   { value: "fault_code", label: "Arıza kodu" },
+  { value: "alarm_bits", label: "Alarm bitleri" },
 ];
 const SINGLE: TagRole[] = ["total_count", "scrap_count", "running", "state_code", "fault_code"];
 const HINT: Record<ImportRow["suggested_role"], string | null> = {
@@ -40,6 +41,7 @@ const HINT: Record<ImportRow["suggested_role"], string | null> = {
   scrap_count_candidate: "hurda adayı",
   running_candidate: "çalışıyor adayı",
   fault_code_candidate: "arıza kodu adayı",
+  alarm_bits_candidate: "alarm dizisi adayı",
 };
 
 interface Draft {

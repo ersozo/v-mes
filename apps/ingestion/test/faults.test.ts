@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FaultTracker } from "../src/faults.js";
+import { activeCodes, bitKeyOfAddress, FaultTracker } from "../src/faults.js";
 import { faultWindow } from "../src/ingestor.js";
 
 const T0 = Date.UTC(2026, 10, 27, 8, 0, 0);
@@ -92,6 +92,57 @@ describe("FaultTracker.pick", () => {
     expect(f.pick(1, at(3590))).toBe(5);
     f.forget(new Set([2]));
     expect(f.pick(1, at(3590))).toBeNull();
+  });
+});
+
+describe("FaultTracker: aynı anda birden çok aktif kod (alarm bitleri)", () => {
+  const feedSets = (f: FaultTracker, from: number, to: number, codes: (s: number) => number[]) => {
+    for (let s = from; s <= to; s++) f.observe(1, at(s), codes(s));
+  };
+
+  it("duruştan önce başlayan uyarı sürerken pencerede gelen alarm seçilir", () => {
+    const f = new FaultTracker(W);
+    feedSets(f, 0, 160, (s) => [...(s >= 30 ? [111] : []), ...(s >= 102 ? [513] : [])]);
+    expect(f.pick(1, at(100))).toBe(513);
+  });
+
+  it("aynı okumada başlayan alarmlardan en küçük ID; sonradan gelen ikincil alarm yok sayılır", () => {
+    const f = new FaultTracker(W);
+    feedSets(f, 0, 160, (s) => (s >= 101 ? [840, 525, ...(s >= 104 ? [12] : [])] : []));
+    expect(f.pick(1, at(100))).toBe(525);
+  });
+
+  it("bir alarm biterken diğeri sürer: biten kapanır, süren açık kalır", () => {
+    const f = new FaultTracker(W);
+    feedSets(f, 0, 160, (s) => (s >= 50 && s < 80 ? [7, 9] : s >= 50 ? [9] : []));
+    expect(f.pick(1, at(100))).toBe(9);
+  });
+});
+
+describe("activeCodes", () => {
+  const map = { bits: new Map([["10:0", 1], ["10:137", 525], ["11:8", 2]]), ignored: new Set([2, 111]) };
+
+  it("örnekte kod bilgisi yoksa undefined (durum değişmez)", () => {
+    expect(activeCodes(undefined, undefined, map)).toBeUndefined();
+  });
+
+  it("alarm bitlerini koda çevirir; uyarıları ve listede olmayanları atar", () => {
+    const unknown: string[] = [];
+    expect(activeCodes(undefined, { "10": [0, 137, 999], "11": [8] }, map, (k) => unknown.push(k))).toEqual([1, 525]);
+    expect(unknown).toEqual(["10:999"]);
+    expect(activeCodes(undefined, {}, map)).toEqual([]);
+  });
+
+  it("sayısal kod: 0 ve duruşa sayılmayan kod yok sayılır; alarm bitleriyle birleşir", () => {
+    expect(activeCodes(0, undefined, map)).toEqual([]);
+    expect(activeCodes(111, undefined, map)).toEqual([]);
+    expect(activeCodes(47.9, { "10": [0] }, map)).toEqual([47, 1]);
+  });
+
+  it("bit adresi anahtarı", () => {
+    expect(bitKeyOfAddress("DB10,X17.1")).toBe("10:137");
+    expect(bitKeyOfAddress("db10,x0.0")).toBe("10:0");
+    expect(bitKeyOfAddress("DB10,WORD0")).toBeNull();
   });
 });
 

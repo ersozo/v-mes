@@ -63,7 +63,7 @@ async def test_connection(body: PlcConfigIn, conn: pymssql.Connection = Depends(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Seçilen edge bulunamadı")
     edge = EdgeRow(**rows[0])
     machine = MachineSpec(code="test", name="test", edge=edge.code, host=body.host, port=body.port, rack=body.rack,
-                          slot=body.slot, poll_ms=body.poll_ms, tags=tuple(TagSpec(name=t.name, address=t.address) for t in body.tags))
+                          slot=body.slot, poll_ms=body.poll_ms, tags=tuple(TagSpec(name=t.name, address=t.address, role=t.role) for t in body.tags))
 
     def run() -> dict:
         with NodeRedAdmin(NodeRedSettings.for_edge(edge.kind, edge.nodered_url)) as nr:

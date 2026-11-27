@@ -53,7 +53,7 @@ def load_line_specs(conn: pymssql.Connection) -> list[LineSpec]:
             r["line_id"],
             {"id": r["line_id"], "area_slug": r["area_slug"], "slug": r["line_slug"], "name": r["line_name"], "machines": []},
         )
-        tags = tuple(TagSpec(name=t["name"], address=t["address"]) for t in json.loads(r["tags_json"]))
+        tags = tuple(TagSpec(name=t["name"], address=t["address"], role=t.get("role", "process")) for t in json.loads(r["tags_json"]))
         line["machines"].append(
             MachineSpec(
                 code=r["code"], name=r["machine_name"], edge=r["edge_code"], host=r["host"], port=r["port"],

@@ -16,6 +16,8 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
+from mes_api.plc import parse_s7_address
+
 PAYLOAD_VERSION = 1
 MANAGED_PREFIX = "mes-"
 HEARTBEAT_SECONDS = 10
@@ -34,6 +36,7 @@ MQTT_PASSWORD_REF = "${MQTT_PASSWORD}"
 class TagSpec:
     name: str
     address: str
+    role: str = "process"
 
 
 @dataclass(frozen=True)
@@ -182,11 +185,52 @@ def _online_key(machine: MachineSpec) -> str:
     return f"online:{machine.code}"
 
 
+def _alarm_tags(machine: MachineSpec) -> list[dict]:
+    """Alarm biti tag'leri: ad, DB, başlangıç baytı (ARCHITECTURE §14.2)."""
+    out = []
+    for t in machine.tags:
+        if t.role != "alarm_bits":
+            continue
+        a = parse_s7_address(t.address)
+        out.append({"name": t.name, "db": a.db, "offset": a.offset})
+    return out
+
+
+def _alarm_js(alarm_tags: list[dict]) -> tuple[str, str, str]:
+    """Normalize fonksiyonuna eklenen alarm çözme parçaları: (hazırlık, tag filtresi, payload alanı).
+
+    Alarm word'leri ``tags`` içinde gönderilmez; aktif bitler DB → ``bayt*8 + bit`` listesi olarak ``alarms``
+    alanında gider. Siemens word'ünde yüksek bayt önce gelir: word i'nin k. biti, k < 8 ise bir sonraki bayttadır.
+    Bir alarm tag'i okunamadıysa (değer dizi/sayı değil) alan hiç gönderilmez: durum bilinmiyor sayılır.
+    """
+    if not alarm_tags:
+        return "", "", ""
+    prep = f"""const ALARM_TAGS = {_js(alarm_tags)};
+let alarms = {{}};
+for (const a of ALARM_TAGS) {{
+    let words = (msg.payload || {{}})[a.name];
+    if (typeof words === "number") words = [words];
+    if (!Array.isArray(words) || !words.every((w) => typeof w === "number" && Number.isFinite(w))) {{ alarms = null; break; }}
+    const bits = alarms[a.db] || (alarms[a.db] = []);
+    words.forEach((w, i) => {{
+        w &= 0xffff;
+        for (let k = 0; w !== 0 && k < 16; k++) {{
+            if (w & (1 << k)) bits.push((a.offset + 2 * i + (k < 8 ? 1 : 0)) * 8 + (k % 8));
+        }}
+    }});
+}}
+"""
+    skip = "    if (ALARM_TAGS.some((a) => a.name === k)) continue;\n"
+    field_ = "\nif (alarms) out[0].payload.alarms = alarms;"
+    return prep, skip, field_
+
+
 def _normalize_func(machine: MachineSpec, topic: str, status_topic: str) -> str:
+    prep, skip, field_ = _alarm_js(_alarm_tags(machine))
     return f"""// Otomatik üretildi — elle düzenlemeyin (MES akış üreticisi).
-const tags = {{}};
+{prep}const tags = {{}};
 for (const [k, v] of Object.entries(msg.payload || {{}})) {{
-    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") tags[k] = v;
+{skip}    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") tags[k] = v;
 }}
 if (Object.keys(tags).length === 0) return null;
 const ts = new Date().toISOString();
@@ -195,7 +239,7 @@ const out = [{{
     qos: 1,
     retain: false,
     payload: {{ v: {PAYLOAD_VERSION}, machine_code: {_js(machine.code)}, ts, tags }},
-}}];
+}}];{field_}
 // Veri okunabiliyorsa PLC çevrimiçidir. İlk okumada (veya kesinti sonrası) retained status yayınla:
 // S7 düğümünün ilk durum olayı akış başlarken kaçabildiği için yalnızca status düğümüne güvenilmez.
 if (flow.get({_js(_online_key(machine))}) !== true) {{

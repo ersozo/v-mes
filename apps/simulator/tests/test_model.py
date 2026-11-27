@@ -115,3 +115,30 @@ def test_station_line_stops_with_machine_and_writes_bits():
     run(m, 1)
     m.write_db(db)
     assert not any(m.stations.running) and not util.get_bool(db, OFFSET_STATIONS, 0) and not util.get_bool(db, OFFSET_STATIONS, 1)
+
+
+def test_stop_sets_alarm_bit_in_siemens_word_order_and_resume_clears_it():
+    from simulator.model import OFFSET_ALARMS, STOP_ALARMS
+    m = make()
+    m.force_stop(None, code=102)
+    assert m.alarms == {STOP_ALARMS[102]}           # tetik biti 9
+    db = bytearray(DB_SIZE)
+    m.write_db(db)
+    assert util.get_bool(db, OFFSET_ALARMS, 1) is True   # bit 9 → yüksek bayt (DBX24.1)
+    assert util.get_word(db, OFFSET_ALARMS) == 1 << 9
+    m.force_stop(None, code=101, alarm=40)            # elle verilen bit: word 2, bit 8 → DBX28.0
+    m.write_db(db)
+    assert util.get_bool(db, OFFSET_ALARMS + 4, 0) is True
+    m.resume()
+    m.write_db(db)
+    assert m.alarms == set() and bytes(db[OFFSET_ALARMS:OFFSET_ALARMS + 8]) == bytes(8)
+
+
+def test_warning_alarm_comes_and_goes_while_running():
+    from simulator.model import WARNING_ALARM
+    m = make(warnings_per_hour=3600)
+    run(m, 1)
+    assert WARNING_ALARM in m.alarms and m.running
+    m.config.warnings_per_hour = 0
+    run(m, 601)
+    assert WARNING_ALARM not in m.alarms

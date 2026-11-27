@@ -39,3 +39,18 @@ describe("status payload'ı", () => {
     expect(statusPayloadSchema.safeParse({ v: 1, machine_code: "cnc-01", ts: valid.ts, online: false, error: "ECONNRESET" }).success).toBe(true);
   });
 });
+
+describe("telemetri alarm alanı", () => {
+  it("isteğe bağlıdır; DB → bit indeksleri", () => {
+    expect(telemetryPayloadSchema.safeParse({ ...valid, alarms: {} }).success).toBe(true);
+    expect(telemetryPayloadSchema.safeParse({ ...valid, alarms: { "10": [0, 137] } }).success).toBe(true);
+  });
+  it.each([
+    ["DB numarası değil", { "x": [1] }],
+    ["DB 0", { "0": [1] }],
+    ["negatif bit", { "10": [-1] }],
+    ["ondalık bit", { "10": [1.5] }],
+  ])("geçersiz: %s", (_label, alarms) => {
+    expect(telemetryPayloadSchema.safeParse({ ...valid, alarms }).success).toBe(false);
+  });
+});

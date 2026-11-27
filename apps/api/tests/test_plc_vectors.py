@@ -18,7 +18,8 @@ V = json.loads(VECTORS_PATH.read_text(encoding="utf-8")) if VECTORS_PATH else {"
 @pytest.mark.parametrize("raw,expected,canonical", V["addresses"]["valid"])
 def test_valid_addresses(raw, expected, canonical):
     a = parse_s7_address(raw)
-    assert {"db": a.db, "type": a.type, "offset": a.offset, **({"bit": a.bit} if a.bit is not None else {})} == expected
+    assert {"db": a.db, "type": a.type, "offset": a.offset, **({"bit": a.bit} if a.bit is not None else {}),
+            **({"count": a.count} if a.count is not None else {})} == expected
     assert a.format() == canonical
 
 

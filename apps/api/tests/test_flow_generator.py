@@ -172,3 +172,21 @@ def test_inline_mode_validation():
         inline(tls=True)                                  # TLS için edge'deki CA yolu gerekli
     nodes = build_managed_flows([line(1, machine("cnc-01"))], "edge-01", inline(tls=True, port=8883, ca_file="/data/certs/ca.crt"))
     assert all(t["ca"] == "/data/certs/ca.crt" for t in by_type(nodes, "tls-config"))
+
+
+def _normalize(m: MachineSpec) -> str:
+    nodes = build_managed_flows([line(1, m)], "edge-01")
+    return next(n["func"] for n in by_type(nodes, "function") if n["name"].endswith("→ telemetry"))
+
+
+def test_alarm_tags_are_decoded_into_alarms_field_only_when_present():
+    plain = _normalize(machine("cnc-01"))
+    assert "ALARM_TAGS" not in plain and "alarms" not in plain   # alarm'sız makinelerin akışı değişmez
+    m = MachineSpec(code="olma-1", name="Olma", edge="edge-01", host="10.0.0.5", port=102, rack=0, slot=1, poll_ms=1000,
+                    tags=(TagSpec("total_count", "DB1,DINT0", "total_count"),
+                          TagSpec("alarms_general", "DB10,WORD0.32", "alarm_bits"),
+                          TagSpec("alarm_word1", "DB10,WORD64", "alarm_bits")))
+    func = _normalize(m)
+    assert 'const ALARM_TAGS = [{"name": "alarms_general", "db": 10, "offset": 0}, {"name": "alarm_word1", "db": 10, "offset": 64}];' in func
+    assert "if (ALARM_TAGS.some((a) => a.name === k)) continue;" in func
+    assert "if (alarms) out[0].payload.alarms = alarms;" in func

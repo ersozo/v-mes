@@ -170,3 +170,25 @@ def test_pdf_db_override_optimized_and_multiple_dbs():
     assert unknown["rows"] == [] and any("başlığı" in w for w in unknown["warnings"])
     two = parse_pdf(make_pdf([DEMO, ["diger [DB201]", HEADER, "      Static", "          Baska    Bool   0.0  false"]]))
     assert [x["path"] for x in two["rows"]] == ["Start", "Sayı"] and any("DB201" in w for w in two["warnings"])
+
+
+def test_word_arrays_become_alarm_bit_tags():
+    rows = [
+        [None, "AlarmDB", None, "db10.0"],
+        [None, "Static", None, "offset"],
+        [None, "General", "Array[0..31] of Word", "0.0"],
+        [None, "Alarms_ST01", "Array[1..4] of Int", "64.0"],
+        [None, "Tek", "Array[0..0] of Word", "72.0"],
+        [None, "Cok", "Array[0..300] of Word", "74.0"],
+        [None, "Iki", "Array[0..1, 0..1] of Word", "676.0"],
+        [None, "Bitler", "Array[0..15] of Bool", "684.0"],
+    ]
+    by = {x["path"]: x for x in parse_rows(rows)["rows"]}
+    g = by["General"]
+    assert g["address"] == "DB10,WORD0.32" and g["supported"] and g["suggested_role"] == "alarm_bits_candidate"
+    TagDefinition(name=g["name"], address=g["address"], role="alarm_bits")
+    assert by["Alarms_ST01"]["address"] == "DB10,INT64.4"
+    assert by["Tek"]["address"] == "DB10,WORD72"
+    assert not by["Cok"]["supported"] and "300" not in (by["Cok"]["address"] or "")
+    assert not by["Iki"]["supported"]
+    assert not by["Bitler"]["supported"] and "ayrı satırlar" in by["Bitler"]["note"]

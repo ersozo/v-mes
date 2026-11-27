@@ -12,7 +12,10 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 TAG_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_ADDRESS_RE = re.compile(r"^DB(\d{1,5}),([A-Z]+)(\d{1,5})(?:\.(\d))?$")
+_ADDRESS_RE = re.compile(r"^DB(\d{1,5}),([A-Z]+)(\d{1,5})(?:\.(\d{1,3}))?$")
+MAX_ARRAY_LENGTH = 256
+# Bir makinedeki alarm tag'lerinin toplam word sayısı sınırı
+MAX_ALARM_WORDS = 256
 
 S7DataType = Literal["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"]
 
@@ -27,7 +30,7 @@ _TYPE_ALIASES: dict[str, S7DataType] = {
 }
 _TYPE_SIZE: dict[str, int] = {"X": 1, "BYTE": 1, "INT": 2, "WORD": 2, "DINT": 4, "DWORD": 4, "REAL": 4}
 
-TagRole = Literal["total_count", "scrap_count", "running", "state_code", "fault_code", "process"]
+TagRole = Literal["total_count", "scrap_count", "running", "state_code", "fault_code", "alarm_bits", "process"]
 _SINGLE_ROLES = {"total_count", "scrap_count", "running", "state_code", "fault_code"}
 _ROLE_TYPES: dict[str, set[str]] = {
     "total_count": {"DINT", "DWORD", "WORD"},
@@ -36,6 +39,8 @@ _ROLE_TYPES: dict[str, set[str]] = {
     "state_code": {"BYTE", "INT", "WORD", "DINT", "DWORD"},
     # Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2)
     "fault_code": {"BYTE", "INT", "WORD", "DINT"},
+    # Alarm bitleri (WinCC discrete alarms tetik tag'i): word veya word dizisi; birden çok olabilir (§14.2)
+    "alarm_bits": {"INT", "WORD"},
     "process": {"X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"},
 }
 
@@ -53,14 +58,25 @@ class S7Address:
     type: S7DataType
     offset: int
     bit: int | None = None
+    count: int | None = None  # dizi uzunluğu (2–256); yalnızca X dışı tiplerde
 
     def format(self) -> str:
         if self.type == "X":
             return f"DB{self.db},X{self.offset}.{self.bit}"
-        return f"DB{self.db},{self.type}{self.offset}"
+        return f"DB{self.db},{self.type}{self.offset}" + (f".{self.count}" if self.count else "")
 
     def byte_range(self) -> tuple[int, int]:
-        return self.offset, self.offset + _TYPE_SIZE[self.type]
+        return self.offset, self.offset + _TYPE_SIZE[self.type] * (self.count or 1)
+
+
+def word_bit_to_byte_bit(start_byte: int, n: int) -> int:
+    """WinCC alarm tetik biti → DB içinde ``bayt * 8 + bit`` (ARCHITECTURE §14.2 "Alarm bitleri").
+
+    Tetik tag'i ``start_byte``'ta başlayan word (dizisi) ise n. bit: word n // 16, word içi bit k = n % 16;
+    Siemens word'ünde yüksek bayt önce geldiği için k < 8 bir sonraki bayttadır.
+    """
+    word, k = divmod(n, 16)
+    return (start_byte + 2 * word + (1 if k < 8 else 0)) * 8 + k % 8
 
 
 class AddressError(ValueError):
@@ -84,11 +100,15 @@ def parse_s7_address(value: str) -> S7Address:
         if bit_s is None:
             raise AddressError("X (bit) tipi için bit numarası gerekli (ör. DB1,X8.0)")
         bit = int(bit_s)
-        if bit > 7:
+        if len(bit_s) > 1 or bit > 7:
             raise AddressError("Bit numarası 0–7 arasında olmalı")
         return S7Address(db, t, offset, bit)
     if bit_s is not None:
-        raise AddressError(f"{t} tipinde bit numarası kullanılamaz")
+        # node-red-contrib-s7 sözdiziminde X dışı tiplerde ".n" dizi uzunluğudur
+        count = int(bit_s)
+        if not 2 <= count <= MAX_ARRAY_LENGTH:
+            raise AddressError(f"Dizi uzunluğu 2–{MAX_ARRAY_LENGTH} arasında olmalı (ör. DB10,WORD0.32)")
+        return S7Address(db, t, offset, count=count)
     return S7Address(db, t, offset)
 
 
@@ -111,6 +131,8 @@ class TagDefinition(BaseModel):
     def _address_and_role(self) -> TagDefinition:
         addr = parse_s7_address(self.address)
         allowed = _ROLE_TYPES[self.role]
+        if addr.count is not None and self.role != "alarm_bits":
+            raise ValueError(f'"{self.name}": dizi adresi (".{addr.count}") yalnızca "alarm_bits" rolünde kullanılabilir')
         if addr.type not in allowed:
             raise ValueError(
                 f'"{self.name}": "{self.role}" rolü için {addr.type} tipi uygun değil. Uygun tipler: {", ".join(sorted(allowed))}'
@@ -137,7 +159,12 @@ def validate_tag_list(tags: list[TagDefinition]) -> list[TagDefinition]:
     names: set[str] = set()
     roles: set[str] = set()
     station_signals: set[tuple[int, str]] = set()
+    alarm_words = 0
     for t in tags:
+        if t.role == "alarm_bits":
+            alarm_words += parse_s7_address(t.address).count or 1
+            if alarm_words > MAX_ALARM_WORDS:
+                raise ValueError(f"alarm tag'leri toplamda en fazla {MAX_ALARM_WORDS} word olabilir")
         if t.station is not None and t.station_signal is not None:
             key = (t.station, t.station_signal)
             if key in station_signals:

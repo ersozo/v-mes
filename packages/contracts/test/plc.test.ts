@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addressByteRange,
   checkRequiredRoles,
   findOverlappingTags,
   formatS7Address,
@@ -8,6 +9,7 @@ import {
   tagDefinitionSchema,
   tagListSchema,
   type TagDefinition,
+  wordBitToByteBit,
 } from "../src/index.js";
 
 describe("S7 adres çözümleme", () => {
@@ -105,5 +107,32 @@ describe("makine PLC konfigürasyonu", () => {
     const tags = [{ name: "total_count", address: "DB1,DINT0", role: "total_count" }];
     expect(machinePlcConfigSchema.safeParse({ host: "bad host", tags }).success).toBe(false);
     expect(machinePlcConfigSchema.safeParse({ host: "plc-1", poll_ms: 50, tags }).success).toBe(false);
+  });
+});
+
+describe("alarm bitleri", () => {
+  it("WinCC tetik biti mutlak bayt/bit'e çevrilir (Siemens word'ünde yüksek bayt önce)", () => {
+    // ALM[001] = tetik biti 8 → DBX0.0; bit 0 → DBX1.0; bit 15 → DBX0.7; bit 24 → DBX2.0
+    expect(wordBitToByteBit(0, 8)).toBe(0);
+    expect(wordBitToByteBit(0, 0)).toBe(8);
+    expect(wordBitToByteBit(0, 15)).toBe(7);
+    expect(wordBitToByteBit(0, 24)).toBe(16);
+    expect(wordBitToByteBit(64, 8)).toBe(64 * 8);
+  });
+
+  it("dizi adresinin bayt aralığı adetle büyür ve çakışma bulunur", () => {
+    const r = parseS7Address("DB10,WORD0.32");
+    expect(r.ok && addressByteRange(r.value)).toEqual([0, 64]);
+    const tags = tagListSchema.parse([
+      { name: "a", address: "DB10,DINT0", role: "total_count" },
+      { name: "alarms", address: "DB10,WORD4.4", role: "alarm_bits" },
+      { name: "b", address: "DB10,REAL10", role: "process" },
+    ]);
+    expect(findOverlappingTags(tags)).toEqual([["alarms", "b"]]);
+  });
+
+  it("dizi adresi yalnızca alarm_bits rolünde kullanılabilir", () => {
+    const r = tagDefinitionSchema.safeParse({ name: "x", address: "DB1,WORD0.4", role: "process" });
+    expect(!r.success && r.error.issues[0]?.message).toContain('yalnızca "alarm_bits"');
   });
 });

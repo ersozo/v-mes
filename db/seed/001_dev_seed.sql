@@ -7,6 +7,7 @@
 --   DB1.DBD12 REAL  (proses değeri 1)
 --   DB1.DBD16 REAL  (proses değeri 2)
 --   DB1.DBX20.0… BOOL istasyon koşu bitleri (yalnızca montaj-01: 5 seri istasyon)
+--   DB1.DBW24…30 Array[0..3] of WORD alarm bitleri (cnc-01'de "alarm_bits" tag'i; kod listesi aşağıda)
 
 SET NOCOUNT ON;
 
@@ -72,7 +73,8 @@ FROM (VALUES
         {"name":"running","address":"DB1,X8.0","role":"running"},
         {"name":"state_code","address":"DB1,INT10","role":"state_code"},
         {"name":"spindle_temp","address":"DB1,REAL12","role":"process","unit":"°C"},
-        {"name":"spindle_load","address":"DB1,REAL16","role":"process","unit":"%"}
+        {"name":"spindle_load","address":"DB1,REAL16","role":"process","unit":"%"},
+        {"name":"alarms","address":"DB1,WORD24.4","role":"alarm_bits"}
     ]'),
     ('cnc-02', 10202, N'[
         {"name":"total_count","address":"DB1,DINT0","role":"total_count","unit":"pcs"},
@@ -195,4 +197,24 @@ FROM (VALUES (N'1 vardiya', N'Vardiya 1'), (N'2 vardiya', N'Vardiya 1'), (N'2 va
 JOIN dbo.work_patterns p ON p.site_id = @site AND p.name = v.pattern
 JOIN dbo.shifts s ON s.site_id = @site AND s.name = v.shift
 WHERE NOT EXISTS (SELECT 1 FROM dbo.work_pattern_shifts x WHERE x.pattern_id = p.id AND x.shift_id = s.id);
+-- Alarm bitleri (ARCHITECTURE §14.2): önceden kurulmuş geliştirme veritabanlarında da cnc-01'e alarm tag'i eklenir
+UPDATE c SET tags_json = JSON_MODIFY(c.tags_json, 'append $',
+    JSON_QUERY(N'{"name":"alarms","address":"DB1,WORD24.4","role":"alarm_bits"}'))
+FROM dbo.machine_plc_configs c JOIN dbo.machines m ON m.id = c.machine_id
+WHERE m.code = 'cnc-01' AND c.tags_json NOT LIKE '%alarm_bits%';
+
+-- cnc-01 kod listesi (simülatördeki STOP_ALARMS / WARNING_ALARM ile aynı; WinCC alarm ID'si gibi):
+--   tetik biti 8 → DBX24.0, 9 → DBX24.1, 10 → DBX24.2 (duruş alarmları), 16 → DBX27.0 (uyarı)
+--   3 bilinçli olarak eşlenmemiştir (eşlenmemiş kod akışını görmek için).
+INSERT INTO dbo.machine_fault_codes (machine_id, code, plc_text, plc_group, bit_address, counts_as_stop, reason_id)
+SELECT m.id, v.code, v.txt, v.grp, v.addr, v.stop, r.id
+FROM (VALUES
+    (1,  N'ALM[001]: Kesici takım kırıldı',   N'Takım',   'DB1,X24.0', 1, 'ARIZA-MEK'),
+    (2,  N'ALM[002]: İş mili sürücü hatası', N'Sürücü',  'DB1,X24.1', 1, 'ARIZA-ELK'),
+    (3,  N'ALM[003]: Malzeme yok',           N'Besleme', 'DB1,X24.2', 1, NULL),
+    (17, N'ALM[017]: Yağ seviyesi düşük',    N'Yağlama', 'DB1,X27.0', 0, NULL)
+) v (code, txt, grp, addr, stop, reason)
+JOIN dbo.machines m ON m.code = 'cnc-01'
+LEFT JOIN dbo.downtime_reasons r ON r.code = v.reason
+WHERE NOT EXISTS (SELECT 1 FROM dbo.machine_fault_codes f WHERE f.machine_id = m.id AND f.code = v.code);
 GO

@@ -19,6 +19,7 @@ const ROLE_LABEL: Record<TagRole, string> = {
   running: "Çalışıyor bit'i",
   state_code: "Durum kodu",
   fault_code: "Arıza kodu",
+  alarm_bits: "Alarm bitleri",
   process: "Proses değeri",
 };
 
@@ -28,6 +29,7 @@ const ROLE_HINT: Record<TagRole, string> = {
   running: "X (bit) veya tamsayı",
   state_code: "1 = çalışıyor",
   fault_code: "0 = arıza yok; duruş nedeni",
+  alarm_bits: "WORD / WORD dizisi (DB10,WORD0.32); HMI alarm listesi",
   process: "her tip",
 };
 

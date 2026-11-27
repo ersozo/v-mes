@@ -2,6 +2,7 @@
 //
 // Adres sözdizimi node-red-contrib-s7 ile uyumludur:
 //   DB<no>,<TİP><bayt>[.<bit>]     ör. DB1,DINT0   DB1,X8.0   DB1,REAL12
+//   DB<no>,<TİP><bayt>.<adet>      dizi (yalnızca alarm bitleri): ör. DB10,WORD0.32 → 32 word
 // S7-1200/1500'de okunan DB'lerde "Optimized block access" KAPALI olmalıdır.
 
 import { z } from "zod";
@@ -44,9 +45,13 @@ export interface S7Address {
   offset: number;
   /** Yalnızca X tipinde (0–7) */
   bit?: number;
+  /** Dizi uzunluğu (2–MAX_ARRAY_LENGTH); yalnızca X dışı tiplerde. Tek değerde yoktur. */
+  count?: number;
 }
 
-const ADDRESS_RE = /^DB(\d{1,5}),([A-Z]+)(\d{1,5})(?:\.(\d))?$/;
+export const MAX_ARRAY_LENGTH = 256;
+
+const ADDRESS_RE = /^DB(\d{1,5}),([A-Z]+)(\d{1,5})(?:\.(\d{1,3}))?$/;
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -68,29 +73,53 @@ export function parseS7Address(input: string): ParseResult<S7Address> {
   if (type === "X") {
     if (bitStr === undefined) return { ok: false, error: "X (bit) tipi için bit numarası gerekli (ör. DB1,X8.0)" };
     const bit = Number(bitStr);
-    if (bit > 7) return { ok: false, error: "Bit numarası 0–7 arasında olmalı" };
+    if (bitStr.length > 1 || bit > 7) return { ok: false, error: "Bit numarası 0–7 arasında olmalı" };
     return { ok: true, value: { db, type, offset, bit } };
   }
-  if (bitStr !== undefined) return { ok: false, error: `${type} tipinde bit numarası kullanılamaz` };
+  if (bitStr !== undefined) {
+    // node-red-contrib-s7 sözdiziminde X dışı tiplerde ".n" dizi uzunluğudur
+    const count = Number(bitStr);
+    if (count < 2 || count > MAX_ARRAY_LENGTH) {
+      return { ok: false, error: `Dizi uzunluğu 2–${MAX_ARRAY_LENGTH} arasında olmalı (ör. DB10,WORD0.32)` };
+    }
+    return { ok: true, value: { db, type, offset, count } };
+  }
   return { ok: true, value: { db, type, offset } };
 }
 
 /** Adresi kanonik (uzun) biçime çevirir: "db1,di4" → "DB1,DINT4". */
 export function formatS7Address(a: S7Address): string {
-  return a.type === "X" ? `DB${a.db},X${a.offset}.${a.bit}` : `DB${a.db},${a.type}${a.offset}`;
+  if (a.type === "X") return `DB${a.db},X${a.offset}.${a.bit}`;
+  return `DB${a.db},${a.type}${a.offset}${a.count ? `.${a.count}` : ""}`;
 }
 
 /** Adresin kapladığı bayt aralığı [başlangıç, bitiş) — çakışma kontrolü için. */
 export function addressByteRange(a: S7Address): [number, number] {
-  return [a.offset, a.offset + TYPE_SIZE[a.type]];
+  return [a.offset, a.offset + TYPE_SIZE[a.type] * (a.count ?? 1)];
+}
+
+/**
+ * WinCC alarm tetik biti → mutlak bit adresi (ARCHITECTURE §14.2 "Alarm bitleri").
+ * Tetik tag'i `startByte`'ta başlayan word (dizisi) ise n. bit: word n div 16, word içi bit k = n mod 16;
+ * Siemens word'ünde yüksek bayt önce geldiği için k < 8 bir sonraki bayttadır.
+ * Dönüş: `bayt * 8 + bit` (DB içinde).
+ */
+export function wordBitToByteBit(startByte: number, n: number): number {
+  const word = Math.floor(n / 16);
+  const k = n % 16;
+  const byte = startByte + 2 * word + (k < 8 ? 1 : 0);
+  return byte * 8 + (k % 8);
 }
 
 // ---------------------------------------------------------------------------
 // Tag tanımları
 // ---------------------------------------------------------------------------
 
-export const TAG_ROLES = ["total_count", "scrap_count", "running", "state_code", "fault_code", "process"] as const;
+export const TAG_ROLES = ["total_count", "scrap_count", "running", "state_code", "fault_code", "alarm_bits", "process"] as const;
 export type TagRole = (typeof TAG_ROLES)[number];
+
+/** Bir makinedeki alarm tag'lerinin toplam word sayısı sınırı. */
+export const MAX_ALARM_WORDS = 256;
 
 /** Bir makinede en fazla bir kez kullanılabilen roller. */
 const SINGLE_ROLES: ReadonlySet<TagRole> = new Set(["total_count", "scrap_count", "running", "state_code", "fault_code"]);
@@ -107,6 +136,8 @@ const ROLE_TYPES: Record<TagRole, ReadonlySet<S7DataType>> = {
   state_code: new Set(["BYTE", "INT", "WORD", "DINT", "DWORD"]),
   /** Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2). */
   fault_code: new Set(["BYTE", "INT", "WORD", "DINT"]),
+  /** Alarm bitleri (WinCC discrete alarms tetik tag'i): word veya word dizisi; birden çok olabilir (§14.2). */
+  alarm_bits: new Set(["INT", "WORD"]),
   process: new Set(["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"]),
 };
 
@@ -138,6 +169,13 @@ export const tagDefinitionSchema = z
       return;
     }
     const allowed = ROLE_TYPES[tag.role];
+    if (parsed.value.count !== undefined && tag.role !== "alarm_bits") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["address"],
+        message: `"${tag.name}": dizi adresi (".${parsed.value.count}") yalnızca "alarm_bits" rolünde kullanılabilir`,
+      });
+    }
     if (!allowed.has(parsed.value.type)) {
       ctx.addIssue({
         code: "custom",
@@ -170,7 +208,15 @@ export const tagListSchema = z
     const names = new Map<string, number>();
     const roles = new Map<TagRole, number>();
     const stationSignals = new Set<string>();
+    let alarmWords = 0;
     tags.forEach((tag, i) => {
+      if (tag.role === "alarm_bits") {
+        const a = parseS7Address(tag.address);
+        alarmWords += a.ok ? (a.value.count ?? 1) : 0;
+        if (alarmWords > MAX_ALARM_WORDS) {
+          ctx.addIssue({ code: "custom", path: [i, "address"], message: `alarm tag'leri toplamda en fazla ${MAX_ALARM_WORDS} word olabilir` });
+        }
+      }
       if (tag.station !== undefined && tag.station_signal !== undefined) {
         const key = `${tag.station}/${tag.station_signal}`;
         if (stationSignals.has(key)) {

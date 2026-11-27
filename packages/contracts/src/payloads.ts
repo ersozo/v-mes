@@ -2,7 +2,10 @@
 
 import { z } from "zod";
 import { slugSchema } from "./topics.js";
-import { TAG_NAME_PATTERN } from "./plc.js";
+import { MAX_ALARM_WORDS, TAG_NAME_PATTERN } from "./plc.js";
+
+/** DB içindeki en büyük bit indeksi (65535. baytın 7. biti). */
+const MAX_ALARM_BIT = 65536 * 8 - 1;
 
 export const PAYLOAD_VERSION = 1;
 
@@ -20,6 +23,17 @@ export const telemetryPayloadSchema = z.object({
     .record(z.string().regex(TAG_NAME_PATTERN, "geçersiz tag adı"), tagValueSchema)
     .refine((tags) => Object.keys(tags).length > 0, "en az bir tag içermeli")
     .refine((tags) => Object.keys(tags).length <= 256, "en fazla 256 tag"),
+  /**
+   * Aktif alarm bitleri (ARCHITECTURE §14.2): DB numarası → `bayt * 8 + bit` listesi. Makinede alarm tag'i
+   * yoksa veya okunamadıysa alan yoktur; boş nesne/liste = aktif alarm yok. Edge, alarm word'lerini
+   * `tags` içinde göndermez.
+   */
+  alarms: z
+    .record(
+      z.string().regex(/^[1-9]\d{0,4}$/, "DB numarası olmalı"),
+      z.array(z.number().int().min(0).max(MAX_ALARM_BIT)).max(MAX_ALARM_WORDS * 16),
+    )
+    .optional(),
 });
 export type TelemetryPayload = z.infer<typeof telemetryPayloadSchema>;
 
