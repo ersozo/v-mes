@@ -500,15 +500,50 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 
 ### 14.2. Aşama 10 taslağı — PLC arıza kodundan otomatik duruş nedeni
 
-> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. Kalan: adım 3–4.
+> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. İlk gerçek makinenin alarmları bit tabanlı çıktı (WinCC *Discrete alarms*); bu yüzden **alarm bitleri** öne alındı (aşağıda "Alarm bitleri"), adım 3–4 buna göre yeniden sıralandı.
 
 **Amaç:** Bazı makinelerde PLC, duruşun nedenini bir arıza kodu olarak veriyor. Bu kod ile duruş nedeni operatörün elle girmesi yerine otomatik atanır. Operatör yalnızca eşlenmemiş kodlarda ve PLC'nin yanlış söylediği durumlarda müdahale eder.
 
 **Kararlar (2026-11-27):**
-- **Sinyal biçimi:** İlk aşamada **sayısal arıza kodu** (tek tag; 0 = arıza yok). Arıza bitleri (her biri ayrı Bool, bit → neden) sonraya bırakıldı; aynı veri modeline eklenebilir.
+- **Sinyal biçimi:** İki biçim desteklenir, ikisi de aynı kod listesine ve aynı seçim kuralına iner:
+  - **Sayısal arıza kodu** (tek tag; 0 = arıza yok). Adım 2'de uygulandı.
+  - **Alarm bitleri** (2026-11-27): HMI alarm listesindeki her alarm PLC'de bir bittir. V-MES alarm dizilerini doğrudan okur; PLC'de değişiklik gerekmez. Kod = HMI alarm ID'si.
 - **Eşleme kapsamı:** **Makineye özel** kod listesi. Aynı PLC programını kullanan makineler için "başka makineden kopyala" yeterli; ortak liste şablonu gerekirse sonra eklenir.
 - **Açıklamalar:** Kod açıklamaları TIA'dan içe aktarılır (bkz. Konfigüratör).
 - **Operatör düzeltmesi:** PLC'nin atadığı nedeni operatör **değiştirebilir**. Ham kod kayıtta kalır, böylece PLC ile operatörün ayrıştığı durumlar ölçülebilir.
+
+#### Alarm bitleri (2026-11-27)
+İlk saha makinesinin alarm listesi (WinCC *HMI alarms → Discrete alarms* dışa aktarımı, xlsx) incelendi:
+- Sütunlar: `ID`, `Alarm text [<dil>]`, `Class`, `Trigger tag`, `Trigger bit`, onay/rapor/info sütunları (kullanılmaz).
+- 1536 satır; ID'ler benzersiz; yalnızca 763'ünün gerçek metni var (gerisi `ST05[025]:` gibi boş yer tutucu).
+- Tetik tag'leri word dizileri (`General` 512 bit, `Alarms_ST01..05` 64'er, `Net_Alarms` 256) ve tek word'ler (`HMI_ALARM_ALARM_WORD1..28`). Toplam ~96 word.
+- Bazı metinlerde canlı değer alanı var (`[<field ref="0" />]`); içe aktarmada atılır.
+- Listede duruşa yol açmayan uyarılar da var (ör. gres seviyesi düşük, "Automatic not possible!").
+
+**Bit numarası → PLC adresi.** WinCC'de `Trigger bit` = n, tetik tag'inin başladığı bayt `A` ise: word `i = n div 16`, word içi bit `k = n mod 16`; bayt `A + 2i + (k < 8 ? 1 : 0)`, bit `k mod 8` (Siemens word'ünde yüksek bayt önce). Örnek: `ALM[001]` bit 8 → `DBX(A+0).0`. Kod listesinde her alarmın **mutlak bit adresi** (`DB10,X0.0` biçiminde) tutulur. Böylece V-MES'teki alarm tag'lerinin nasıl gruplandığı (tek büyük dizi veya ayrı word'ler) eşlemeyi etkilemez.
+
+**Tetik tag'lerinin adresi** alarm listesinde yoktur. HMI tag tablosundan (adresli erişimde `%DB10.DBW0`) veya sembolik erişimde PLC tag yolu + DB'nin yazdırılmış PDF'inden (mevcut PDF okuyucu) bulunur. İçe aktarma ikisini birlikte alır: alarm listesi + tag tablosu/DB PDF'i.
+
+**Tag rolü `alarm_bits`:** WORD dizisi (`DB10,WORD0.32` → 32 word) veya tek WORD; makinede birden çok olabilir; toplam en fazla 256 word. Adres sözdizimi dizi uzunluğuyla genişler (`node-red-contrib-s7`'nin `.n` dizi gösterimi). Yalnızca bu rol dizi alabilir.
+
+**Edge:** Üretilen normalize fonksiyonu alarm tag'lerini `tags` içine koymaz (her okumada ~96 değerin `machine_telemetry`'ye yazılmasını önlemek için). Bunun yerine word'leri çözer ve **aktif bitlerin mutlak adreslerini** yeni isteğe bağlı `alarms` alanında gönderir: `"alarms": {"10": [0, 137]}` (DB → `bayt*8 + bit` listesi; çoğu zaman boş). Alan eklemelidir; eski ingestion onu yok sayar. Kod listesi edge'e gitmez, liste değişince akışın yeniden yüklenmesi gerekmez.
+
+**Ingestion:** Makine kayıt tablosuyla birlikte kod listesi de yüklenir (bit adresi → kod, duruşa sayılmayan kodlar). `FaultTracker` makine başına **birden çok eşzamanlı aktif kodu** izler. Seçim kuralı aynıdır (pencerede ilk başlayan kod; yoksa duruş anında süren kod). Aynı okumada birden çok kod başlarsa en küçük ID seçilir. Duruşa sayılmayan kodlar (`counts_as_stop = 0`) hiç izlenmez. Listede olmayan bir bit aktifse kod üretmez ve bir kez uyarı loglanır. Sayısal arıza kodu da aynı yoldan geçer (tek elemanlı küme).
+
+**Kod listesi alanları (içe aktarma şablonu):**
+
+| Alan | Zorunlu | Not |
+|---|---|---|
+| Kod (`ID`) | evet | Alarm ID'si veya sayısal arıza kodu |
+| Metin (`Alarm text`) | evet | Boş veya yalnızca `XXX[nnn]:` olan satırlar atlanır; birden çok dil sütunu varsa önce `tr-TR` |
+| Tetik tag'i + bit (`Trigger tag`, `Trigger bit`) | alarm bitlerinde evet | Tag tablosuyla mutlak adrese çevrilir |
+| Grup (`Class`) | hayır | Süzme ve raporlama (ör. istasyon) |
+| Duruş nedeni | hayır | V-MES neden adı veya kodu; bilinmeyen ad uyarı verir, satır yine alınır |
+| Duruşa sayılır | hayır | evet/hayır, varsayılan evet |
+
+WinCC dışa aktarımı olduğu gibi yüklenebilir; aynı sütunlar Excel'de düzenlenip yeniden yüklenebilir. Kod listesi ekrandan da aynı sütunlarla Excel olarak indirilebilir. İlk yüklemede metni dolu tüm satırlar eşlenmemiş olarak alınır. Yeniden yüklemede mevcut kodun nedeni yalnızca dosyada neden doluysa değişir.
+
+**V010:** `machine_fault_codes` tablosuna `bit_address varchar(24) NULL` (makine içinde benzersiz, filtreli indeks), `plc_group nvarchar(64) NULL`, `counts_as_stop bit NOT NULL DEFAULT 1`; `plc_text` 200 → 400.
 
 #### Veri modeli (V009, taslak)
 - **Yeni tag rolü `fault_code`:** BYTE, INT, WORD veya DINT; makinede en fazla bir tane; isteğe bağlı. Çalışma durumunu etkilemez: durum yine `running` / `state_code` / sayaçtan gelir (§6 madde 4), arıza kodu yalnızca nedeni belirler. Kurallar `packages/contracts/src/plc.ts` ve test vektörlerine eklenir.
@@ -565,15 +600,17 @@ POST /api/plc/fault-codes/import               (dosya/metin → kod + açıklama
 
 #### Uygulama sırası
 1. Bu taslak.
-2. V009, contracts ve ingestion: kodlar kaydedilir, eşlenenler otomatik atanır.
-3. API ve konfigüratör: kod listesi, içe aktarma, kopyalama, geriye dönük uygulama.
-4. Operatör ekranı, makine detayı, simülatör, e2e, dokümanlar (§5.2, §6, `YENI-MAKINE-EKLEME.md`).
+2. V009, contracts ve ingestion: kodlar kaydedilir, eşlenenler otomatik atanır. **(uygulandı)**
+3. Alarm bitleri: V010, `alarm_bits` rolü ve dizi adresi (contracts), edge'de `alarms` alanı (akış üretici), ingestion'da çok kodlu izleme; simülatörde alarm dizisi.
+4. API ve konfigüratör: kod listesi (Excel indir/yükle), WinCC alarm listesi + tag tablosu/DB PDF'i içe aktarma, kopyalama, geriye dönük uygulama.
+5. Operatör ekranı, makine detayı, e2e, dokümanlar (§5.2, §6, `YENI-MAKINE-EKLEME.md`).
 
 #### Sonraya bırakılanlar
-- Arıza bitleri (bit → neden) ve aynı anda birden çok aktif arıza.
+- Alarm geçmişi (her alarmın açılış/kapanış kaydı) ve alarm Pareto'su; şimdilik yalnızca duruşa atanan kod saklanır.
 - Makineler arası ortak kod listesi şablonu.
 - Duruşu kod değişiminde alt duruşlara bölmek.
 
 #### Açık sorular
-- TIA'daki açıklamaların kaynağı ve biçimi: PLC *Text list*, HMI (WinCC) alarm listesi veya ayrı bir tablo? İçe aktarma ilk örneğe göre doğrulanmalı.
+- ~~TIA'daki açıklamaların kaynağı~~ → WinCC *Discrete alarms* xlsx dışa aktarımı (2026-11-27).
+- Tetik tag'lerinin adresleri: HMI tag tablosu dışa aktarımı mı, DB PDF'i mi? (kullanıcı hazırlıyor)
 - Pilot makinelerde kod PLC'de reset gelene kadar kalıyor mu?
