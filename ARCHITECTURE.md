@@ -500,7 +500,7 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 
 ### 14.2. Aşama 10 taslağı — PLC arıza kodundan otomatik duruş nedeni
 
-> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. İlk gerçek makinenin alarmları bit tabanlı çıktı (WinCC *Discrete alarms*); bu yüzden **alarm bitleri** öne alındı (aşağıda "Alarm bitleri"), adım 3–4 buna göre yeniden sıralandı.
+> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. İlk gerçek makinenin alarmları bit tabanlı çıktı (WinCC *Discrete alarms*); bu yüzden **alarm bitleri** öne alındı (aşağıda "Alarm bitleri"). Adım 3 (alarm bitleri, V010) ve adım 4 (API + konfigüratörde kod listesi) uygulandı. Kalan: adım 5.
 
 **Amaç:** Bazı makinelerde PLC, duruşun nedenini bir arıza kodu olarak veriyor. Bu kod ile duruş nedeni operatörün elle girmesi yerine otomatik atanır. Operatör yalnızca eşlenmemiş kodlarda ve PLC'nin yanlış söylediği durumlarda müdahale eder.
 
@@ -574,13 +574,15 @@ WinCC dışa aktarımı olduğu gibi yüklenebilir; aynı sütunlar Excel'de dü
 - **Geriye dönük uygulama:** Kayıtta, yeni eşlenen kodlar için "bu kodu taşıyan, nedeni atanmamış son N gündeki duruşlara da uygula" seçeneği. Yalnızca nedeni boş kayıtlara dokunur; `reason_source = 'plc'` yazar.
 - Duruş nedenleri kataloğu (`downtime_reasons`) global kalır; birden çok PLC kodu aynı nedene bağlanabilir (ör. 12 ve 13 → "Pnömatik arıza").
 
-#### API (taslak)
+#### API
 ```
-GET  /api/machines/{id}/fault-codes
-PUT  /api/machines/{id}/fault-codes            (tüm liste; engineer+)
-POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {codes, days}; etkilenen kayıt sayısı döner)
-POST /api/plc/fault-codes/import               (dosya/metin → kod + açıklama önerileri; hiçbir şey kaydedilmez)
+GET  /api/machines/{id}/fault-codes            (liste + son 30 gün duruş/nedeni boş sayıları + listede olmayan kodlar)
+PUT  /api/machines/{id}/fault-codes            (tüm liste, en fazla 5000 kod; engineer+)
+POST /api/machines/{id}/fault-codes/import     (dosya/metin → mevcut listeyle birleşmiş önizleme; kaydetmez)
+GET  /api/machines/{id}/fault-codes.xlsx       (Excel; aynı sütunlarla geri yüklenebilir)
+POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {days: 1–90}; etkilenen kayıt sayısı döner)
 ```
+- İçe aktarma makineye bağlıdır: tetik tag'i, makinenin aynı adlı (tag adı biçiminde) `alarm_bits` tag'inin adresiyle mutlak bit adresine çevrilir. "Başka makineden kopyala" istemcide yapılır (kaynak listeyi okuyup PUT).
 - Neden atama uç noktası (`PATCH /api/downtimes/{id}`, operatör+) `reason_source = 'operator'` yazar; neden kaldırılırsa NULL.
 - Operatör ekranı yanıtına son 8 saatteki PLC atamalı duruşlar eklenir (düzeltme için).
 
@@ -601,8 +603,8 @@ POST /api/plc/fault-codes/import               (dosya/metin → kod + açıklama
 #### Uygulama sırası
 1. Bu taslak.
 2. V009, contracts ve ingestion: kodlar kaydedilir, eşlenenler otomatik atanır. **(uygulandı)**
-3. Alarm bitleri: V010, `alarm_bits` rolü ve dizi adresi (contracts), edge'de `alarms` alanı (akış üretici), ingestion'da çok kodlu izleme; simülatörde alarm dizisi.
-4. API ve konfigüratör: kod listesi (Excel indir/yükle), WinCC alarm listesi + tag tablosu/DB PDF'i içe aktarma, kopyalama, geriye dönük uygulama.
+3. **(uygulandı)** Alarm bitleri: V010, `alarm_bits` rolü ve dizi adresi (contracts), edge'de `alarms` alanı (akış üretici), ingestion'da çok kodlu izleme; simülatörde alarm dizisi.
+4. **(uygulandı)** API ve konfigüratör: kod listesi (Excel indir/yükle), WinCC alarm listesi içe aktarma (tetik tag'i makinenin aynı adlı alarm tag'iyle çözülür), kopyalama, geriye dönük uygulama. HMI tag tablosundan alarm tag'lerini otomatik oluşturma sonraya kaldı.
 5. Operatör ekranı, makine detayı, e2e, dokümanlar (§5.2, §6, `YENI-MAKINE-EKLEME.md`).
 
 #### Sonraya bırakılanlar

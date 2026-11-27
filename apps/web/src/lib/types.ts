@@ -481,3 +481,32 @@ export interface OperatorView {
   queue: ProductionOrder[];
   unassigned_downtimes: Downtime[];
 }
+
+/** Makinenin PLC arıza kodu / alarm listesindeki bir satır (ARCHITECTURE §14.2) */
+export interface FaultCode {
+  code: number;
+  plc_text: string | null;
+  plc_group: string | null;
+  /** Alarm bitinin mutlak adresi (DB10,X0.0); sayısal arıza kodunda null */
+  bit_address: string | null;
+  reason_id: number | null;
+  /** false = uyarı; duruş nedeni olarak seçilmez */
+  counts_as_stop: boolean;
+  updated_at?: string | null;
+  /** Son 30 günde bu kodla açılan duruşlar / bunlardan nedeni boş olanlar */
+  downtimes?: number;
+  unassigned?: number;
+}
+
+export interface FaultCodeList {
+  codes: FaultCode[];
+  /** Duruşlarda görülen ama listede olmayan kodlar (son 30 gün) */
+  unlisted: { code: number; downtimes: number; total_seconds: number }[];
+}
+
+export interface FaultCodeImport {
+  codes: FaultCode[];
+  summary: { added: number; updated: number; unchanged: number; skipped: number; total: number; without_bit: number };
+  warnings: string[];
+  unresolved_tags: Record<string, number>;
+}

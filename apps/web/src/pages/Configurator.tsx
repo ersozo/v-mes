@@ -1,6 +1,7 @@
 // PLC konfigüratörü (Zero-Code): hiyerarşi ağacı, makine + tag düzenleme (anlık doğrulama), Node-RED önizleme/deploy.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, LayoutGrid, PlugZap, Plus, Rocket, Rows3, Settings2, Trash2, XCircle } from "lucide-react";
+import { FaultCodesCard } from "../components/FaultCodes";
 import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
@@ -73,7 +74,13 @@ export function ConfiguratorPage() {
               // Yeni tekil makine hattından sonra doğrudan makinesini ekle
               onSaved={(id, addMachine) => select(addMachine ? { kind: "machine", id: null, parent: id } : { kind: "line", id })} />
           ) : (
-            <MachineForm key={selRaw} id={sel.id} lineId={sel.parent} data={hierarchy.data ?? []} onSaved={(id) => select({ kind: "machine", id })} onDeleted={() => setSelRaw("")} />
+            <>
+              <MachineForm key={selRaw} id={sel.id} lineId={sel.parent} data={hierarchy.data ?? []} onSaved={(id) => select({ kind: "machine", id })} onDeleted={() => setSelRaw("")} />
+              {sel.id !== null && (
+                <FaultCodesCard key={`fc-${sel.id}`} machineId={sel.id} data={hierarchy.data ?? []}
+                  machineCode={(hierarchy.data ?? []).flatMap((a) => a.lines.flatMap((l) => l.machines)).find((x) => x.id === sel.id)?.code ?? String(sel.id)} />
+              )}
+            </>
           )}
         </div>
       </div>

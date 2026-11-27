@@ -104,6 +104,41 @@ test.describe("konfigüratör", () => {
     await expect(page.getByText(/Geçersiz adres \(DB1, bayt 60000: total_count\)/)).toBeVisible({ timeout: 30_000 });
   });
 
+  test("arıza kodu listesi: süzgeç, yapıştırarak içe aktarma önizlemesi ve geri alma (kaydetmeden)", async ({ page }) => {
+    await login(page);
+    await page.goto("/configurator");
+    await page.getByRole("button", { name: "cnc-01" }).click();
+    await expect(page.getByRole("heading", { name: "Arıza kodları ve alarmlar" })).toBeVisible();
+    const card = page.locator("div.rounded-xl", { has: page.getByRole("heading", { name: "Arıza kodları ve alarmlar" }) });
+    // dev seed: 1 ve 2 eşlenmiş, 3 eşlenmemiş, 17 uyarı
+    await expect(page.getByLabel("3 metni")).toHaveValue("ALM[003]: Malzeme yok");
+    await expect(page.getByLabel("1 bit adresi")).toHaveValue("DB1,X24.0");
+    await page.getByRole("radio", { name: /^Eşlenmemiş/ }).click();
+    await expect(page.getByLabel("3 metni")).toBeVisible();
+    await expect(page.getByLabel("1 metni")).toHaveCount(0);
+    await expect(page.getByLabel("17 metni")).toHaveCount(0);
+    await page.getByRole("radio", { name: /^Tümü/ }).click();
+
+    await page.getByRole("button", { name: "Dosyadan içe aktar" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: "Excel'den yapıştır" }).click();
+    await dialog.locator("textarea").fill("Kod\tMetin\tDuruş nedeni\n3\tALM[003]: Malzeme yok\tMalzeme bekleme\n4242\tALM[4242]: E2E alarmı\t\n4243\tST05[025]:\t");
+    await dialog.getByRole("button", { name: "Oku" }).click();
+    await expect(dialog.getByText(/1\s+yeni, 1\s+güncellenen/)).toBeVisible();
+    await expect(dialog.getByText(/1 metinsiz satır atlandı/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Listeye uygula" }).click();
+    await expect(page.getByLabel("4242 metni")).toHaveValue("ALM[4242]: E2E alarmı");
+    await expect(page.getByLabel("3 duruş nedeni").locator("option:checked")).toHaveText("Malzeme bekleme");
+    await expect(card.getByRole("button", { name: "Kaydet" })).toBeEnabled();
+    await card.getByRole("button", { name: "Değişiklikleri geri al" }).click();
+    await expect(page.getByLabel("4242 metni")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Kaydet" })).toBeDisabled();
+
+    const dl = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Excel'e aktar" }).click();
+    expect((await dl).suggestedFilename()).toBe("cnc-01-ariza-kodlari.xlsx");
+  });
+
   test("Node-RED dağıtım durumu görünür", async ({ page }) => {
     await login(page);
     await page.goto("/configurator");

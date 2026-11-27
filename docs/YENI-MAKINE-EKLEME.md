@@ -84,6 +84,7 @@ Makine için hangi PLC sinyallerinin ne anlama geldiğini üretimle birlikte net
 | Ayrı bir **hurda / NOK** sayacı var mı? | Varsa `scrap_count` rolü; yoksa hurdayı operatör girer (*Hurda kaynağı: operatör*) |
 | Makinenin **çalıştığını** hangi sinyal gösteriyor? | `running` (bit) veya `state_code` (1 = çalışıyor); yoksa *sayaç hareketinden* (eşik süresiyle) |
 | İzlenmek istenen **proses değerleri** (sıcaklık, basınç, sensörler…) | `process` rolü |
+| Makine durunca PLC **arıza kodu** veya **HMI alarmı** veriyor mu? | Tek sayısal kod: `fault_code` rolü; WinCC alarm bitleri: `alarm_bits` rolü + kod listesi (7. adım, *Arıza kodları*) |
 | Bir parçanın **ideal çevrim süresi** (ürün/model başına) | **Tanımlar → Ürünler** (10. adım) |
 
 > **Seri istasyonlu makineler** (parça istasyonlardan sırayla geçiyor): makine **tek makine** olarak tanımlanır; üretim adedi **son istasyonun** sayacından alınır. İstasyonları ayrı makine yapmak aynı parçayı her istasyonda yeniden sayar ve hat/fabrika toplamlarını şişirir. İstasyonların **koşu bitlerine istasyon numarası** verilirse makine detayında **İstasyonlar** (darboğaz) analizi açılır (7. adım).
@@ -158,6 +159,22 @@ Seri istasyonlu makinelerde her istasyonun **koşu bitine** (Bool) tag tablosund
 > Koşu biti istasyonun *ne kadar* çalıştığını gösterir, *neden beklediğini* göstermez. Giriş/çıkış sensörleri de okunursa "parça bekliyor" (aç) ve "bloke" ayrımı yapılabilir; bu ileride değerlendirilecek (bkz. Mekanik örneği).
 
 **Aynı tip makine** (aynı PLC programı): **Başka makineden kopyala** ile tag listesi ve bağlantı ayarları kopyalanır; yalnızca edge ve PLC adresi değiştirilir.
+
+### Arıza kodları ve alarmlar (otomatik duruş nedeni)
+
+Makine durduğunda PLC'nin verdiği **ilk** arıza kodu / alarm, makinenin kod listesindeki eşlemeyle duruş nedeni olarak atanır (kaynak: PLC). Operatör nedeni değiştirebilir; ham kod kayıtta kalır. Duruştan 5 sn önce ile 30 sn sonra arasında başlayan ilk kod alınır; duruş sırasında gelen sonraki alarmlar nedeni değiştirmez.
+
+**Sinyal:**
+- **Tek sayısal kod** (0 = arıza yok): tag'e *Arıza kodu* rolü (BYTE/INT/WORD/DINT). Kod, arıza resetlenene kadar PLC'de kalmalıdır.
+- **WinCC alarm bitleri** (HMI *Discrete alarms*): her alarm bir bittir; PLC'de değişiklik gerekmez. Alarm dizilerini (*Trigger tag*'leri) *Alarm bitleri* rolüyle ekleyin: `DB10,WORD0.32` = 32 word'lük dizi, `DB10,WORD64` = tek word. **Tag adını HMI'daki tetik tag'inin adıyla aynı verin** (ör. `General` → `general`, `Alarms_ST01` → `alarms_st01`); içe aktarma alarmları bu adla eşleştirir. TIA içe aktarmada `Array[..] of Word` satırları "alarm dizisi adayı" olarak önerilir. Alarm word'leri telemetri olarak saklanmaz.
+
+**Kod listesi** (makine seçiliyken konfigüratörde *Arıza kodları ve alarmlar* kartı):
+1. WinCC'de **HMI alarms → Discrete alarms** → dışa aktar (.xlsx). **Dosyadan içe aktar** ile yükleyin: ID → kod, *Alarm text* → metin (varsa `tr-TR` sütunu), *Class* → grup, *Trigger tag + Trigger bit* → bit adresi. Metni boş yer tutucu satırlar (`ST05[025]:`) atlanır. Tetik tag'i makinede yoksa metinler alınır ama bit adresi boş kalır; tag'i ekleyip dosyayı yeniden yükleyin.
+2. **Listeye uygula** → nedenleri seçin, uyarıları (*Duruşa sayılır* kutusu boş: ör. "gres seviyesi düşük") işaretleyin → **Kaydet**.
+3. Toplu düzenleme için **Excel'e aktar** → *Duruş nedeni* ve *Duruşa sayılır* sütunlarını doldurun → aynı dosyayı yeniden yükleyin. Mevcut kodun nedeni yalnızca dosyada neden doluysa değişir; dosyada olmayan kodlar silinmez.
+4. Eşlemeden önce açılmış duruşlar için **Geçmiş duruşlara uygula** (son 1/7/30/90 gün; yalnızca nedeni boş duruşlar).
+
+Kartın üstünde duruşlarda görülüp listede olmayan kodlar, satırlarda son 30 gündeki duruş sayısı ve nedeni boş kalanlar görünür. Aynı HMI programını kullanan makinelerde **Başka makineden kopyala**.
 
 ## 8. Dağıtım
 
