@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Minus, Pause, Play, Plus, Timer, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { AssignDowntimeDialog } from "../components/AssignDowntime";
+import { AssignDowntimeDialog, PlcBadge, PlcFaultText } from "../components/AssignDowntime";
 import { Meter } from "../components/figures";
 import { StateBadge } from "../components/state";
 import { Button, Card, Dialog, Empty, ErrorBox, Input, Select, Spinner } from "../components/ui";
@@ -105,11 +105,37 @@ function MachinePanel({ machineId }: { machineId: number }) {
                     {time(d.start_ts)} – {d.open ? "devam ediyor" : time(d.end_ts)}
                   </div>
                   <div className="text-ink-2">{d.open ? clock(since(d.start_ts, now)) : duration(d.duration_seconds)}</div>
+                  <PlcFaultText downtime={d} className="mt-1 text-[13px]" />
                 </div>
                 <Button size="lg" variant="primary" onClick={() => setAssign(d)}>
                   Neden gir
                 </Button>
               </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {v.plc_downtimes.length > 0 && (
+        <Card className="p-4">
+          <h2 className="mb-1 text-base font-semibold">PLC'nin atadığı nedenler</h2>
+          <p className="mb-3 text-[13px] text-ink-2">Son 8 saat. Neden yanlışsa dokunup düzeltin.</p>
+          <div className="space-y-2">
+            {v.plc_downtimes.map((d) => (
+              <button key={d.id} onClick={() => setAssign(d)}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-line p-3 text-left hover:bg-surface-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 font-medium">
+                    <PlcBadge downtime={d} />
+                    {d.reason_name}
+                  </div>
+                  <div className="text-ink-2">
+                    {time(d.start_ts)} – {d.open ? "devam ediyor" : time(d.end_ts)} · {d.open ? clock(since(d.start_ts, now)) : duration(d.duration_seconds)}
+                  </div>
+                  <PlcFaultText downtime={d} className="mt-1 text-[13px]" />
+                </div>
+                <span className="shrink-0 text-[13px] font-medium text-accent">Değiştir</span>
+              </button>
             ))}
           </div>
         </Card>

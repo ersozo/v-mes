@@ -5,6 +5,7 @@ PUT    /api/machines/{id}/fault-codes              tüm liste (engineer+)
 POST   /api/machines/{id}/fault-codes/import       dosya/metin → mevcut listeyle birleşmiş önizleme (kaydetmez)
 GET    /api/machines/{id}/fault-codes.xlsx         Excel'e çıkar (aynı sütunlarla geri yüklenebilir)
 POST   /api/machines/{id}/fault-codes/apply        nedeni boş geçmiş duruşlara eşlemeyi uygula
+GET    /api/machines/{id}/fault-codes/unmapped     duruşlarda görülen, bir nedene bağlı olmayan kodlar (makine detayı)
 """
 
 from __future__ import annotations
@@ -14,13 +15,14 @@ import json
 from typing import Annotated
 
 import pymssql
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from mes_api.db import execute, fetch_all, fetch_one
 from mes_api.deps import any_user, can_configure, get_db
 from mes_api.fault_codes import GROUP_MAX, INT_MAX, INT_MIN, MAX_CODES, TEXT_MAX, merge, parse_code_rows
+from mes_api.oee.window import iso
 from mes_api.plc import AddressError, parse_s7_address
 from mes_api.plc_import import MAX_BYTES, read_text, read_xlsx
 from mes_api.security import TokenUser
@@ -265,3 +267,30 @@ def apply_fault_codes(machine_id: int, body: ApplyIn, conn: pymssql.Connection =
         {"m": machine_id, "days": body.days})
     conn.commit()
     return {"updated": n}
+
+
+@router.get("/{machine_id}/fault-codes/unmapped", dependencies=[Depends(any_user)])
+def unmapped_fault_codes(machine_id: int, days: Annotated[int, Query(ge=1, le=90)] = 30,
+                         conn: pymssql.Connection = Depends(get_db)) -> list[dict]:
+    """Son N günde duruşlara yazılmış, listede olmayan veya bir (aktif) nedene bağlı olmayan PLC kodları.
+
+    Duruşa sayılmayan kodlar (uyarılar) gösterilmez. Toplam süreye göre azalan sırada.
+    """
+    _require_machine(conn, machine_id)
+    rows = fetch_all(conn, """
+        SELECT d.plc_fault_code AS code, MAX(f.plc_text) AS plc_text,
+               CAST(MAX(CASE WHEN f.code IS NULL THEN 0 ELSE 1 END) AS bit) AS listed,
+               COUNT(*) AS downtimes, SUM(CASE WHEN d.reason_id IS NULL THEN 1 ELSE 0 END) AS unassigned,
+               SUM(DATEDIFF(second, d.start_ts, ISNULL(d.end_ts, SYSUTCDATETIME()))) AS total_seconds,
+               MAX(d.start_ts) AS last_ts
+        FROM dbo.downtime_logs d
+        LEFT JOIN dbo.machine_fault_codes f ON f.machine_id = d.machine_id AND f.code = d.plc_fault_code
+        LEFT JOIN dbo.downtime_reasons r ON r.id = f.reason_id AND r.is_active = 1
+        WHERE d.machine_id = %(m)s AND d.plc_fault_code IS NOT NULL AND d.start_ts >= DATEADD(day, -%(days)s, SYSUTCDATETIME())
+          AND r.id IS NULL AND ISNULL(f.counts_as_stop, 1) = 1
+        GROUP BY d.plc_fault_code
+        ORDER BY total_seconds DESC, d.plc_fault_code""", {"m": machine_id, "days": days})
+    for r in rows:
+        r["listed"] = bool(r["listed"])
+        r["last_ts"] = iso(r["last_ts"])
+    return rows

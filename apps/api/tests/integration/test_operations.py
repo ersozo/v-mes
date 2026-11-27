@@ -84,7 +84,15 @@ def test_operator_overrides_plc_reason_and_fault_codes_follow_machine(client, ad
                     (m["id"], reasons["ARIZA-ELK"]["id"]))
         did = cur.fetchone()["id"]
     db.commit()
+    # Operatör ekranı PLC'nin atadığı duruşu ayrı listeler; duruş kaydı kodu ve kod metnini taşır
+    view = client.get(f"/api/operator/machines/{m['id']}", headers=users["operator"]).json()
+    plc = [d for d in view["plc_downtimes"] if d["id"] == did]
+    assert plc and plc[0]["reason_source"] == "plc" and plc[0]["plc_fault_code"] == 205 and plc[0]["plc_fault_text"] == "Ana şalter"
+    listed = client.get(f"/api/downtimes?machine_id={m['id']}", headers=users["operator"]).json()
+    assert listed[0]["plc_fault_text"] == "Ana şalter"
     assert client.patch(f"/api/downtimes/{did}", headers=users["operator"], json={"reason_id": reasons["ARIZA-MEK"]["id"]}).status_code == 200
+    view = client.get(f"/api/operator/machines/{m['id']}", headers=users["operator"]).json()
+    assert not [d for d in view["plc_downtimes"] if d["id"] == did]   # operatör değiştirince listeden düşer
     with db.cursor() as cur:
         cur.execute("SELECT reason_source, plc_fault_code FROM dbo.downtime_logs WHERE id = %s", (did,))
         assert cur.fetchone() == {"reason_source": "operator", "plc_fault_code": 205}

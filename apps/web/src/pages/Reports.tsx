@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { useState } from "react";
+import { PlcBadge } from "../components/AssignDowntime";
 import { ChartCard } from "../components/ChartCard";
 import { StatTile } from "../components/figures";
 import { FilterBar, useReportFilters } from "../components/FilterBar";
@@ -358,6 +359,7 @@ function ParetoDrilldown({
             <th>Başlangıç</th>
             <th>Bitiş</th>
             <th className="text-right">Süre</th>
+            <th>PLC</th>
             <th>Not</th>
           </tr>
         </thead>
@@ -368,12 +370,18 @@ function ParetoDrilldown({
               <td>{dateTime(d.start_ts)}</td>
               <td>{d.open ? "devam ediyor" : time(d.end_ts)}</td>
               <td className="text-right">{duration(d.duration_seconds)}</td>
+              <td>
+                <span className="inline-flex items-center gap-2">
+                  <PlcBadge downtime={d} />
+                  {d.plc_fault_code !== null && <span className="font-mono text-ink-2" title={d.plc_fault_text ?? undefined}>{d.plc_fault_code}</span>}
+                </span>
+              </td>
               <td className="text-ink-2">{d.note ?? ""}</td>
             </tr>
           ))}
           {!list.isLoading && rows.length === 0 && (
             <tr>
-              <td colSpan={5} className="text-center text-muted">
+              <td colSpan={6} className="text-center text-muted">
                 Kayıt bulunamadı
               </td>
             </tr>

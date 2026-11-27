@@ -176,6 +176,8 @@ Makine durduğunda PLC'nin verdiği **ilk** arıza kodu / alarm, makinenin kod l
 
 Kartın üstünde duruşlarda görülüp listede olmayan kodlar, satırlarda son 30 gündeki duruş sayısı ve nedeni boş kalanlar görünür. Aynı HMI programını kullanan makinelerde **Başka makineden kopyala**.
 
+**Kullanımda:** Operatör ekranında **PLC'nin atadığı nedenler** kartı son 8 saatin otomatik atanmış duruşlarını gösterir; yanlışsa dokunup düzeltilir. Nedeni boş duruşlarda "PLC kodu N — metin" ipucu görünür. **Makine detayı → Eşlenmemiş PLC kodları** en çok süre kaybettiren eşlenmemiş kodları listeler; buradan kod listesine geçilip eşlenir, ardından gerekirse **Geçmiş duruşlara uygula**.
+
 ## 8. Dağıtım
 
 **Node-RED dağıtımı** kartı her edge için durumu gösterir (+ yeni sekme, ~ değişen, − kaldırılacak). İlgili HUBBOX'ın satırında **Dağıt** (veya **Tümünü dağıt**). Yalnızca değişen sekmeler yeniden başlatılır; diğer makinelerin okuması kesilmez. Erişilemeyen bir HUBBOX diğerlerinin dağıtımını engellemez. Geçmiş: **Geçmiş** düğmesi.

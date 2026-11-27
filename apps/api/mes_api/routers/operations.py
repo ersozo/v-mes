@@ -205,15 +205,19 @@ class DowntimeAssign(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+PLC_REVIEW_HOURS = 8
+
 _DOWNTIME_SELECT = """
 SELECT d.id, d.machine_id, m.code AS machine_code, m.name AS machine_name, m.line_id,
        d.start_ts, d.end_ts, DATEDIFF(second, d.start_ts, ISNULL(d.end_ts, SYSUTCDATETIME())) AS duration_seconds,
        d.reason_id, dr.code AS reason_code, dr.name AS reason_name, dr.category, dr.color AS reason_color,
-       d.note, u.username AS assigned_by, d.assigned_at
+       d.note, u.username AS assigned_by, d.assigned_at,
+       d.reason_source, d.plc_fault_code, fc.plc_text AS plc_fault_text
 FROM dbo.downtime_logs d
 JOIN dbo.machines m ON m.id = d.machine_id
 LEFT JOIN dbo.downtime_reasons dr ON dr.id = d.reason_id
 LEFT JOIN dbo.users u ON u.id = d.assigned_by
+LEFT JOIN dbo.machine_fault_codes fc ON fc.machine_id = d.machine_id AND fc.code = d.plc_fault_code
 """
 
 
@@ -327,7 +331,8 @@ def delete_scrap(entry_id: int, conn: pymssql.Connection = Depends(get_db)) -> R
 
 @router.get("/operator/machines/{machine_id}", dependencies=[Depends(any_user)])
 def operator_view(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -> dict:
-    """Operatör ekranı için tek çağrı: aktif iş emri, sıradaki iş emirleri, nedeni atanmamış duruşlar."""
+    """Operatör ekranı için tek çağrı: aktif iş emri, sıradaki iş emirleri, nedeni atanmamış duruşlar ve son 8 saatte
+    nedeni PLC arıza kodundan atanan duruşlar (operatör düzeltebilsin diye; ARCHITECTURE §14.2)."""
     machine = fetch_one(conn, "SELECT id, code, name, scrap_source FROM dbo.machines WHERE id = %s", (machine_id,))
     if machine is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Makine bulunamadı")
@@ -337,9 +342,13 @@ def operator_view(machine_id: int, conn: pymssql.Connection = Depends(get_db)) -
     downtimes = [d for d in _fmt_downtimes(conn, fetch_all(conn, _DOWNTIME_SELECT + """
         WHERE d.machine_id = %s AND d.reason_id IS NULL AND (d.end_ts IS NULL OR d.end_ts > %s) ORDER BY d.start_ts DESC""",
         (machine_id, since))) if not d["off_plan"]]
+    plc = _fmt_downtimes(conn, fetch_all(conn, _DOWNTIME_SELECT + """
+        WHERE d.machine_id = %s AND d.reason_source = 'plc' AND (d.end_ts IS NULL OR d.end_ts > %s) ORDER BY d.start_ts DESC""",
+        (machine_id, utcnow() - timedelta(hours=PLC_REVIEW_HOURS))))
     return {
         "machine": machine,
         "active_order": next((o for o in orders if o["status"] == "running"), None),
         "queue": [o for o in orders if o["status"] in ("paused", "planned")],
         "unassigned_downtimes": downtimes,
+        "plc_downtimes": plc,
     }

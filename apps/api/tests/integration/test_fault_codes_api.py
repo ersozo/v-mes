@@ -111,3 +111,22 @@ def test_stats_unlisted_and_apply_to_past_downtimes(client, admin, db):
     assert [r["reason_source"] for r in rows if r["plc_fault_code"] == 5 and r["reason_id"] == reasons["ARIZA-MEK"]] == ["plc", "plc"]
     assert any(r["plc_fault_code"] == 5 and r["reason_id"] == reasons["MOLA"] for r in rows)   # dolu neden değişmez
     assert client.post(f"{url}/apply", headers=admin, json={"days": 0}).status_code == 422
+
+
+def test_unmapped_codes_for_machine_detail(client, admin, users, db):
+    m = make_line_and_machine(client, admin)
+    reasons = _reasons(client, admin)
+    with db.cursor() as cur:
+        # 5: eşlenmiş (gösterilmez), 6: listede ama nedensiz, 7: uyarı (gösterilmez), 8: listede yok (iki duruş, biri elle atanmış)
+        for code, ago, reason in ((5, 1, None), (6, 2, None), (7, 3, None), (8, 4, None), (8, 5, reasons["MOLA"])):
+            cur.execute("""INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts, plc_fault_code, reason_id)
+                           VALUES (%s, DATEADD(hour, -%s, SYSUTCDATETIME()), DATEADD(minute, 5, DATEADD(hour, -%s, SYSUTCDATETIME())), %s, %s)""",
+                        (m["id"], ago, ago, code, reason))
+    db.commit()
+    client.put(f"/api/machines/{m['id']}/fault-codes", headers=admin, json={"codes": [
+        {"code": 5, "reason_id": reasons["ARIZA-MEK"]}, {"code": 6, "plc_text": "Hava basıncı düşük"}, {"code": 7, "counts_as_stop": False}]})
+    r = client.get(f"/api/machines/{m['id']}/fault-codes/unmapped", headers=users["operator"])
+    assert r.status_code == 200
+    got = [{k: x[k] for k in ("code", "plc_text", "listed", "downtimes", "unassigned", "total_seconds")} for x in r.json()]
+    assert got == [{"code": 8, "plc_text": None, "listed": False, "downtimes": 2, "unassigned": 1, "total_seconds": 600},
+                   {"code": 6, "plc_text": "Hava basıncı düşük", "listed": True, "downtimes": 1, "unassigned": 1, "total_seconds": 300}]

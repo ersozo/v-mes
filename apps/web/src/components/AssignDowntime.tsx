@@ -5,7 +5,24 @@ import { api } from "../lib/api";
 import { dateTime, duration, time } from "../lib/format";
 import type { Downtime, DowntimeReason } from "../lib/types";
 import { CATEGORY_META } from "./state";
-import { Button, cn, Dialog, ErrorBox, Input } from "./ui";
+import { Cpu } from "lucide-react";
+import { Badge, Button, cn, Dialog, ErrorBox, Input } from "./ui";
+
+/** "PLC kodu 47 — Hava basıncı düşük": duruş için PLC'nin verdiği arıza kodu / alarm (ARCHITECTURE §14.2) */
+export function PlcFaultText({ downtime, className }: { downtime: Pick<Downtime, "plc_fault_code" | "plc_fault_text">; className?: string }) {
+  if (downtime.plc_fault_code === null) return null;
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-ink-2", className)}>
+      <Cpu className="size-3.5 shrink-0 text-muted" aria-hidden />
+      <span>PLC kodu <span className="font-mono">{downtime.plc_fault_code}</span>{downtime.plc_fault_text ? ` — ${downtime.plc_fault_text}` : ""}</span>
+    </span>
+  );
+}
+
+/** Nedeni PLC arıza kodundan otomatik atanmış duruş rozeti */
+export function PlcBadge({ downtime }: { downtime: Pick<Downtime, "reason_source"> }) {
+  return downtime.reason_source === "plc" ? <span title="Neden PLC arıza kodundan otomatik atandı"><Badge tone="accent">PLC</Badge></span> : null;
+}
 
 export function useReasons() {
   return useQuery({ queryKey: ["reasons"], queryFn: () => api<DowntimeReason[]>("/api/downtime-reasons"), staleTime: 300_000 });
@@ -61,6 +78,14 @@ export function AssignDowntimeDialog({ downtime, onClose }: { downtime: Downtime
           <span className="font-medium text-ink">{downtime.machine_name}</span> · {dateTime(downtime.start_ts)}–{downtime.open ? "devam ediyor" : time(downtime.end_ts)} ·{" "}
           {duration(downtime.duration_seconds)}
         </p>
+      )}
+      {downtime && downtime.plc_fault_code !== null && (
+        <div className="mb-4 rounded-xl bg-surface-2 p-3">
+          <PlcFaultText downtime={downtime} className="text-base text-ink" />
+          {downtime.reason_source === "plc" && (
+            <p className="mt-1 text-[13px] text-ink-2">Neden bu koddan otomatik atandı ({downtime.reason_name}). Yanlışsa doğru nedeni seçin.</p>
+          )}
+        </div>
       )}
       {save.error && <ErrorBox error={save.error} />}
       <div className="space-y-4">

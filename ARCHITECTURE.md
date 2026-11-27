@@ -500,7 +500,7 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 
 ### 14.2. Aşama 10 taslağı — PLC arıza kodundan otomatik duruş nedeni
 
-> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. İlk gerçek makinenin alarmları bit tabanlı çıktı (WinCC *Discrete alarms*); bu yüzden **alarm bitleri** öne alındı (aşağıda "Alarm bitleri"). Adım 3 (alarm bitleri, V010) ve adım 4 (API + konfigüratörde kod listesi) uygulandı. Kalan: adım 5.
+> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. İlk gerçek makinenin alarmları bit tabanlı çıktı (WinCC *Discrete alarms*); bu yüzden **alarm bitleri** öne alındı (aşağıda "Alarm bitleri"). Adım 3 (alarm bitleri, V010), adım 4 (API + konfigüratörde kod listesi) ve adım 5 (operatör ekranı, makine detayı, raporlar, e2e) uygulandı. Kalan: "Sonraya bırakılanlar".
 
 **Amaç:** Bazı makinelerde PLC, duruşun nedenini bir arıza kodu olarak veriyor. Bu kod ile duruş nedeni operatörün elle girmesi yerine otomatik atanır. Operatör yalnızca eşlenmemiş kodlarda ve PLC'nin yanlış söylediği durumlarda müdahale eder.
 
@@ -584,13 +584,13 @@ POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {days: 
 ```
 - İçe aktarma makineye bağlıdır: tetik tag'i, makinenin aynı adlı (tag adı biçiminde) `alarm_bits` tag'inin adresiyle mutlak bit adresine çevrilir. "Başka makineden kopyala" istemcide yapılır (kaynak listeyi okuyup PUT).
 - Neden atama uç noktası (`PATCH /api/downtimes/{id}`, operatör+) `reason_source = 'operator'` yazar; neden kaldırılırsa NULL.
-- Operatör ekranı yanıtına son 8 saatteki PLC atamalı duruşlar eklenir (düzeltme için).
+- Operatör ekranı yanıtına son 8 saatteki PLC atamalı duruşlar eklenir (`plc_downtimes`; düzeltme için). Duruş kayıtları `reason_source`, `plc_fault_code` ve kod listesindeki metni (`plc_fault_text`) taşır.
+- `GET /api/machines/{id}/fault-codes/unmapped?days=30`: duruşlara yazılmış, listede olmayan veya bir (aktif) nedene bağlı olmayan kodlar (uyarılar hariç), toplam süreye göre.
 
 #### Ekranlar
-- **Operatör ekranı:** PLC'nin atadığı duruşlar **"PLC"** rozetiyle listelenir ve dokunarak değiştirilebilir. Eşlenmemiş kodlu duruşlarda neden seçiminin üstünde "PLC kodu 47 — Hava basıncı düşük" gösterilir.
-- **Makine detayı:** "Eşlenmemiş PLC kodları": kod, açıklama (varsa), kaç kez, toplam süre; konfigüratördeki listeye bağlantı.
-- **Duruş listesi / zaman çizelgesi:** Neden kaynağı (PLC / operatör) ve ham kod gösterilir.
-- **Raporlar:** Pareto değişmez (nedeni dolu duruşlar zaten girer). Ek gösterge: PLC atamalı duruşlardan operatörün değiştirdiği oran (eşleme kalitesi).
+- **Operatör ekranı:** "PLC'nin atadığı nedenler" kartı (son 8 saat): **PLC** rozeti, neden, "PLC kodu 1 — ALM[001]: …"; dokununca neden değiştirilir. Nedeni girilmemiş duruşlarda ve neden seçme penceresinde kod ve metni gösterilir.
+- **Makine detayı:** Son duruşlarda PLC rozeti ve kod/metin. Makinede `fault_code` veya `alarm_bits` tag'i varsa "Eşlenmemiş PLC kodları" kartı: kod, metin, duruş sayısı, toplam süre, nedeni boş kalan, son görülme; konfigüratördeki listeye bağlantı. Alarm tag'leri canlı değerlerde gösterilmez.
+- **Raporlar:** Pareto değişmez (nedeni dolu duruşlar zaten girer). Pareto ayrıntı listesinde PLC rozeti ve kod. *Sonraya:* PLC atamalı duruşlardan operatörün değiştirdiği oran (eşleme kalitesi).
 
 #### Simülatör ve testler
 - Simülatöre arıza kodu senaryosu: rastgele duruşlarda kod yazılır (bazıları duruştan birkaç saniye sonra, bazıları eşlenmemiş).
@@ -605,11 +605,13 @@ POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {days: 
 2. V009, contracts ve ingestion: kodlar kaydedilir, eşlenenler otomatik atanır. **(uygulandı)**
 3. **(uygulandı)** Alarm bitleri: V010, `alarm_bits` rolü ve dizi adresi (contracts), edge'de `alarms` alanı (akış üretici), ingestion'da çok kodlu izleme; simülatörde alarm dizisi.
 4. **(uygulandı)** API ve konfigüratör: kod listesi (Excel indir/yükle), WinCC alarm listesi içe aktarma (tetik tag'i makinenin aynı adlı alarm tag'iyle çözülür), kopyalama, geriye dönük uygulama. HMI tag tablosundan alarm tag'lerini otomatik oluşturma sonraya kaldı.
-5. Operatör ekranı, makine detayı, e2e, dokümanlar (§5.2, §6, `YENI-MAKINE-EKLEME.md`).
+5. **(uygulandı)** Operatör ekranı, makine detayı, rapor ayrıntısı, e2e (simülatör alarmından operatör düzeltmesine uçtan uca), dokümanlar.
 
 #### Sonraya bırakılanlar
 - Alarm geçmişi (her alarmın açılış/kapanış kaydı) ve alarm Pareto'su; şimdilik yalnızca duruşa atanan kod saklanır.
 - Makineler arası ortak kod listesi şablonu.
+- Eşleme kalitesi göstergesi (PLC'nin atadığı nedenlerden operatörün değiştirdiği oran).
+- HMI tag tablosundan alarm tag'lerini otomatik oluşturma.
 - Duruşu kod değişiminde alt duruşlara bölmek.
 
 #### Açık sorular

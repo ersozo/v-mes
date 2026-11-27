@@ -330,6 +330,11 @@ export interface Downtime {
   open: boolean;
   /** Tamamen makinenin vardiyaları dışında: OEE/Pareto'ya girmez, neden beklenmez */
   off_plan: boolean;
+  /** Nedeni kim atadı: PLC arıza kodundan otomatik veya operatör; neden boşsa null */
+  reason_source: "plc" | "operator" | null;
+  /** Duruş için seçilen PLC arıza kodu / alarm ID'si ve kod listesindeki metni */
+  plc_fault_code: number | null;
+  plc_fault_text: string | null;
 }
 
 export interface DowntimeReason {
@@ -480,6 +485,20 @@ export interface OperatorView {
   active_order: ProductionOrder | null;
   queue: ProductionOrder[];
   unassigned_downtimes: Downtime[];
+  /** Son 8 saatte nedeni PLC arıza kodundan atanan duruşlar (düzeltme için) */
+  plc_downtimes: Downtime[];
+}
+
+/** Duruşlarda görülen, bir nedene bağlı olmayan PLC kodu (makine detayı) */
+export interface UnmappedFaultCode {
+  code: number;
+  plc_text: string | null;
+  /** Kod listesinde var mı (yoksa yalnızca duruş kaydında görüldü) */
+  listed: boolean;
+  downtimes: number;
+  unassigned: number;
+  total_seconds: number;
+  last_ts: string;
 }
 
 /** Makinenin PLC arıza kodu / alarm listesindeki bir satır (ARCHITECTURE §14.2) */

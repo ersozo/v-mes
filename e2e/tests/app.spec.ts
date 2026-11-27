@@ -74,6 +74,36 @@ test.describe("operatör", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Kaydet" }).click();
     await expect(page.getByRole("button", { name: "Neden gir" })).toHaveCount(before - 1);
   });
+
+  test("PLC alarmıyla duran makinede neden otomatik atanır; operatör düzeltir", async ({ page, request }) => {
+    // Uçtan uca: simülatör alarm biti → edge "alarms" → ingestion kod seçimi → SQL eşleme (dev seed: cnc-01 kod 1 → Mekanik arıza)
+    test.setTimeout(180_000);
+    const token = await apiToken(request);
+    const machines = await (await request.get("/api/machines", { headers: { Authorization: `Bearer ${token}` } })).json();
+    const cnc = machines.find((m: { code: string }) => m.code === "cnc-01");
+    await request.post(`${SIM}/machines/cnc-01/resume`);
+    await page.waitForTimeout(3_000);
+    await request.post(`${SIM}/machines/cnc-01/stop?seconds=100&code=101`);   // alarm biti 8 → DB1,X24.0 → kod 1
+    try {
+      await login(page);
+      await page.evaluate((id) => localStorage.setItem("vmes:operator-machine", String(id)), cnc.id);
+      await page.goto("/operator");
+      const card = page.locator("div.rounded-xl", { has: page.getByRole("heading", { name: "PLC'nin atadığı nedenler" }) });
+      // Duruş kaydı min_downtime_seconds (60 sn) sonra, nedeniyle birlikte açılır
+      const row = card.getByRole("button").filter({ hasText: "devam ediyor" });
+      await expect(row).toBeVisible({ timeout: 120_000 });
+      await expect(row).toContainText("Mekanik arıza");
+      await expect(row).toContainText("PLC kodu 1 — ALM[001]: Kesici takım kırıldı");
+      await row.click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByText("Neden bu koddan otomatik atandı (Mekanik arıza)")).toBeVisible();
+      await dialog.getByRole("button", { name: "Elektrik arızası" }).click();
+      await dialog.getByRole("button", { name: "Kaydet" }).click();
+      await expect(card.getByRole("button").filter({ hasText: "devam ediyor" })).toHaveCount(0);
+    } finally {
+      await request.post(`${SIM}/machines/cnc-01/resume`);
+    }
+  });
 });
 
 test.describe("konfigüratör", () => {

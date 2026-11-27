@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Tag as TagIcon } from "lucide-react";
+import { ArrowLeft, Cpu, Tag as TagIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { AssignDowntimeDialog } from "../components/AssignDowntime";
+import { AssignDowntimeDialog, PlcBadge, PlcFaultText } from "../components/AssignDowntime";
 import { ChartCard } from "../components/ChartCard";
 import { OeeTiles } from "../components/figures";
 import { CategoryTag, reasonColor, StateBadge } from "../components/state";
@@ -16,7 +16,7 @@ import { dateTime, duration, num, since, time } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { liveCycle } from "../lib/cycle";
 import { useLive } from "../lib/live";
-import type { Downtime, LiveOee, MachineDetail, StationsResponse, TelemetryResponse, TimelineResponse } from "../lib/types";
+import type { Downtime, LiveOee, MachineDetail, StationsResponse, TelemetryResponse, TimelineResponse, UnmappedFaultCode } from "../lib/types";
 
 export function MachineDetailPage() {
   const id = Number(useParams().id);
@@ -73,7 +73,8 @@ export function MachineDetailPage() {
             <TagIcon className="size-4 text-muted" /> Canlı değerler
           </h3>
           <dl className="divide-y divide-line">
-            {(m.plc?.tags ?? []).map((t) => {
+            {/* Alarm word'leri telemetri olarak gelmez (aktif bitler duruş nedenine çevrilir) */}
+            {(m.plc?.tags ?? []).filter((t) => t.role !== "alarm_bits").map((t) => {
               const v = live?.tags[t.name];
               return (
                 <div key={t.name} className="flex items-baseline justify-between gap-3 py-1.5">
@@ -133,10 +134,12 @@ export function MachineDetailPage() {
                     <span className="inline-flex items-center gap-2 font-medium">
                       {d.reason_color && <span className="inline-block size-2.5 rounded-sm" style={{ background: reasonColor(d.category, d.reason_color) }} aria-hidden />}
                       {d.reason_name}
+                      <PlcBadge downtime={d} />
                     </span>
                   ) : d.off_plan ? (
                     <span className="text-[12px] text-muted" title="Makinenin vardiyası dışında; OEE'ye ve Pareto'ya girmez">Plan dışı</span>
                   ) : <CategoryTag category="unassigned" />}
+                  {d.plc_fault_code !== null && <div className="mt-0.5"><PlcFaultText downtime={d} className="text-[12px]" /></div>}
                 </td>
                 <td className="text-ink-2">{d.note ?? ""}</td>
                 <td className="text-right">
@@ -152,8 +155,50 @@ export function MachineDetailPage() {
         </Table>
       </Card>
 
+      {(m.plc?.tags ?? []).some((t) => t.role === "fault_code" || t.role === "alarm_bits") && (
+        <UnmappedCodesCard machineId={id} canConfigure={can(user, "configure")} version={downtimeVersion} />
+      )}
+
       <AssignDowntimeDialog downtime={assign} onClose={() => setAssign(null)} />
     </div>
+  );
+}
+
+/** Duruşlarda görülen ama bir nedene bağlı olmayan PLC kodları: kod listesinde eşlenirse sonraki duruşlar otomatik dolar. */
+function UnmappedCodesCard({ machineId, canConfigure, version }: { machineId: number; canConfigure: boolean; version: number }) {
+  const q = useQuery({
+    queryKey: ["fault-codes-unmapped", machineId, version],
+    queryFn: () => api<UnmappedFaultCode[]>(`/api/machines/${machineId}/fault-codes/unmapped?days=30`),
+  });
+  const rows = q.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <Card className="mt-4 p-4">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="flex items-center gap-2 font-semibold"><Cpu className="size-4 text-muted" aria-hidden />Eşlenmemiş PLC kodları</h3>
+        {canConfigure && (
+          <Link to={`/configurator?sel=machine:${machineId}`} className="text-[13px] font-medium text-accent hover:underline">Kod listesinde eşle →</Link>
+        )}
+      </div>
+      <p className="mb-2 text-[13px] text-ink-2">Son 30 günde duruşa yol açan, bir duruş nedenine bağlı olmayan kodlar. Eşlenince sonraki duruşların nedeni otomatik dolar.</p>
+      <Table>
+        <thead>
+          <tr><th>Kod</th><th>Metin</th><th className="text-right">Duruş</th><th className="text-right">Toplam süre</th><th className="text-right">Nedeni boş</th><th>Son</th></tr>
+        </thead>
+        <tbody className="tabular">
+          {rows.map((r) => (
+            <tr key={r.code}>
+              <td className="font-mono">{r.code}</td>
+              <td>{r.plc_text ?? <span className="text-muted">{r.listed ? "—" : "listede yok"}</span>}</td>
+              <td className="text-right">{num(r.downtimes)}</td>
+              <td className="text-right">{duration(r.total_seconds)}</td>
+              <td className="text-right">{num(r.unassigned)}</td>
+              <td>{dateTime(r.last_ts)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Card>
   );
 }
 
