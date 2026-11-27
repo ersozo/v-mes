@@ -87,6 +87,8 @@ def _suggest_role(name: str, s7_type: str | None) -> str:
         return "total_count_candidate"
     if s7_type == "X" and re.search(r"kosu|calis|run|auto|otomatik", n):
         return "running_candidate"
+    if s7_type in ("BYTE", "INT", "WORD", "DINT") and re.search(r"ariza|hata|fault|alarm|error|err_?code", n):
+        return "fault_code_candidate"
     return "process"
 
 

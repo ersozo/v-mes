@@ -18,6 +18,7 @@ const ROLE_LABEL: Record<TagRole, string> = {
   scrap_count: "Hurda sayacı",
   running: "Çalışıyor bit'i",
   state_code: "Durum kodu",
+  fault_code: "Arıza kodu",
   process: "Proses değeri",
 };
 
@@ -26,6 +27,7 @@ const ROLE_HINT: Record<TagRole, string> = {
   scrap_count: "DINT / DWORD / WORD",
   running: "X (bit) veya tamsayı",
   state_code: "1 = çalışıyor",
+  fault_code: "0 = arıza yok; duruş nedeni",
   process: "her tip",
 };
 

@@ -89,11 +89,11 @@ export function addressByteRange(a: S7Address): [number, number] {
 // Tag tanımları
 // ---------------------------------------------------------------------------
 
-export const TAG_ROLES = ["total_count", "scrap_count", "running", "state_code", "process"] as const;
+export const TAG_ROLES = ["total_count", "scrap_count", "running", "state_code", "fault_code", "process"] as const;
 export type TagRole = (typeof TAG_ROLES)[number];
 
 /** Bir makinede en fazla bir kez kullanılabilen roller. */
-const SINGLE_ROLES: ReadonlySet<TagRole> = new Set(["total_count", "scrap_count", "running", "state_code"]);
+const SINGLE_ROLES: ReadonlySet<TagRole> = new Set(["total_count", "scrap_count", "running", "state_code", "fault_code"]);
 
 /**
  * Rol ↔ tip uyumluluğu.
@@ -105,6 +105,8 @@ const ROLE_TYPES: Record<TagRole, ReadonlySet<S7DataType>> = {
   scrap_count: new Set(["DINT", "DWORD", "WORD"]),
   running: new Set(["X", "BYTE", "INT", "WORD", "DINT"]),
   state_code: new Set(["BYTE", "INT", "WORD", "DINT", "DWORD"]),
+  /** Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2). */
+  fault_code: new Set(["BYTE", "INT", "WORD", "DINT"]),
   process: new Set(["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"]),
 };
 

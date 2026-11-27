@@ -3,7 +3,7 @@
 export type MachineState = "running" | "stopped" | "offline";
 export type StateSource = "tag" | "counter";
 export type ScrapSource = "plc" | "manual";
-export type TagRole = "total_count" | "scrap_count" | "running" | "state_code" | "process";
+export type TagRole = "total_count" | "scrap_count" | "running" | "state_code" | "fault_code" | "process";
 /** Duruş nedeni renk paleti anahtarı (V004 CHECK kısıtıyla aynı) */
 export type ReasonColor = "indigo" | "purple" | "magenta" | "pink" | "teal" | "cyan" | "brown" | "olive";
 

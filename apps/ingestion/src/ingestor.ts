@@ -9,10 +9,11 @@ import {
 } from "@vmes/contracts";
 import type { Config } from "./config.js";
 import { CounterTracker, type CounterRole } from "./counters.js";
+import { FaultTracker, type FaultWindow } from "./faults.js";
 import type { Logger } from "./logger.js";
 import type { MachineScope, Realtime } from "./realtime.js";
 import { StateEngine, type EngineEvent, type MachineProfile } from "./state.js";
-import type { MachineRecord, Store, TelemetryRow } from "./store.js";
+import type { MachineRecord, PlantSettings, Store, TelemetryRow } from "./store.js";
 
 const COUNTER_ROLES: ReadonlySet<string> = new Set(["total_count", "scrap_count"]);
 /** Edge saati sunucudan bu kadar saparsa uyarı verilir (zaman damgaları edge'de atanır). */
@@ -60,6 +61,7 @@ export class Ingestor {
     private readonly store: Store,
     private readonly counters: CounterTracker,
     private readonly engine: StateEngine,
+    private readonly faults: FaultTracker,
     private readonly log: Logger,
   ) {}
 
@@ -70,7 +72,7 @@ export class Ingestor {
       { minDowntimeMs: settings.minDowntimeSeconds * 1000, edgeTimeoutMs: settings.edgeHeartbeatTimeoutSeconds * 1000 },
       now,
     );
-    const ingestor = new Ingestor(cfg, store, counters, engine, log);
+    const ingestor = new Ingestor(cfg, store, counters, engine, new FaultTracker(faultWindow(cfg, settings)), log);
     await ingestor.refreshRegistry();
     engine.restore(await store.loadOpenStates(), await store.loadOpenDowntimes());
     return ingestor;
@@ -86,6 +88,8 @@ export class Ingestor {
     this.machinesByCode = new Map(machines.map((m) => [m.code, m]));
     this.machinesById = new Map(machines.map((m) => [m.id, m]));
     this.engine.setProfiles(machines.map(toProfile), Date.now());
+    this.faults.updateWindow(faultWindow(this.cfg, settings));
+    this.faults.forget(new Set(machines.map((m) => m.id)));
     this.engine.updateSettings({
       minDowntimeMs: settings.minDowntimeSeconds * 1000,
       edgeTimeoutMs: settings.edgeHeartbeatTimeoutSeconds * 1000,
@@ -141,6 +145,7 @@ export class Ingestor {
     let countIncreased = false;
     let running: boolean | undefined;
     let stateCode: number | undefined;
+    let faultCode: number | undefined;
     const tags: Record<string, number> = {};
 
     for (const [name, rawValue] of Object.entries(tm.data.tags)) {
@@ -162,8 +167,12 @@ export class Ingestor {
         running = value !== 0;
       } else if (role === "state_code") {
         stateCode = value;
+      } else if (role === "fault_code") {
+        faultCode = value;
       }
     }
+    // Durum makinesinden önce: bu örnek bir duruş kaydı açtırırsa kod da hesaba katılır.
+    if (faultCode !== undefined) this.faults.observe(machine.id, ts, faultCode);
     // running tag'i varsa öncelikli; yoksa state_code = 1 çalışıyor demektir.
     if (running === undefined && stateCode !== undefined) running = stateCode === 1;
 
@@ -237,9 +246,18 @@ export class Ingestor {
         this.enqueueDb("state", () => this.store.changeState(ev.machineId, ev.to, ev.at));
         this.realtime?.emit("state", scope, { machine_id: ev.machineId, code: machine.code, state: ev.to, since: ev.at.toISOString() });
       } else if (ev.type === "downtime_open") {
+        // Kod kuyruğa girmeden seçilir: DB yeniden denemeleri sırasında bellek penceresi kaymaz.
+        const faultCode = this.faults.pick(ev.machineId, ev.start);
         this.enqueueDb("downtime-open", async () => {
-          const id = await this.store.openDowntime(ev.machineId, ev.start);
-          this.realtime?.emit("downtime_opened", scope, { id, machine_id: ev.machineId, code: machine.code, start: ev.start.toISOString() });
+          const opened = await this.store.openDowntime(ev.machineId, ev.start, faultCode);
+          if (faultCode !== null) {
+            this.log.info({ machine: machine.code, faultCode, reasonId: opened?.reasonId ?? null },
+              opened?.reasonId ? "duruş nedeni PLC arıza kodundan atandı" : "duruşta PLC arıza kodu var ama eşlenmemiş");
+          }
+          this.realtime?.emit("downtime_opened", scope, {
+            id: opened?.id ?? null, machine_id: ev.machineId, code: machine.code, start: ev.start.toISOString(),
+            plc_fault_code: faultCode, reason_id: opened?.reasonId ?? null,
+          });
         });
       } else {
         this.enqueueDb("downtime-close", async () => {
@@ -349,6 +367,11 @@ export class Ingestor {
       }),
     };
   }
+}
+
+/** Kayıt duruştan min_downtime sonra açıldığı için pencerenin "sonra" kısmı bundan uzun olamaz. */
+export function faultWindow(cfg: Pick<Config, "FAULT_PRE_SECONDS" | "FAULT_POST_SECONDS">, settings: PlantSettings): FaultWindow {
+  return { preMs: cfg.FAULT_PRE_SECONDS * 1000, postMs: Math.min(cfg.FAULT_POST_SECONDS, settings.minDowntimeSeconds) * 1000 };
 }
 
 function scopeOf(m: MachineRecord): MachineScope {

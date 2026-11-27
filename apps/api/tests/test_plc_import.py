@@ -87,6 +87,8 @@ def test_role_suggestion_does_not_misfire():
     assert _suggest_role("ReduktorSicaklik", "DINT") == "process"
     assert _suggest_role("NOK_Adet", "DINT") == "scrap_count_candidate"
     assert _suggest_role("kosuBiti", "WORD") == "process"      # çalışıyor adayı yalnızca bit için
+    assert _suggest_role("ArizaKodu", "WORD") == "fault_code_candidate"
+    assert _suggest_role("Alarm.Bitler[0]", "X") == "process"   # arıza bitleri bu aşamada değil
 
 
 def test_suggest_name():

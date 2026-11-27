@@ -72,6 +72,28 @@ def test_assign_downtime_reason(client, admin, users, db):
     assert client.patch(f"/api/downtimes/{did}", headers=admin, json={"reason_id": inactive["id"]}).status_code == 422
 
 
+def test_operator_overrides_plc_reason_and_fault_codes_follow_machine(client, admin, users, db):
+    """PLC'nin atadığı nedeni operatör değiştirir: kaynak 'operator' olur, ham kod korunur (ARCHITECTURE §14.2)."""
+    m = make_line_and_machine(client, admin)
+    reasons = {r["code"]: r for r in client.get("/api/downtime-reasons", headers=admin).json()}
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.machine_fault_codes (machine_id, code, plc_text, reason_id) VALUES (%s, 205, N'Ana şalter', %s)",
+                    (m["id"], reasons["ARIZA-ELK"]["id"]))
+        cur.execute("""INSERT INTO dbo.downtime_logs (machine_id, start_ts, end_ts, plc_fault_code, reason_id, reason_source)
+                       OUTPUT inserted.id VALUES (%s, DATEADD(hour, -1, SYSUTCDATETIME()), DATEADD(minute, -50, SYSUTCDATETIME()), 205, %s, 'plc')""",
+                    (m["id"], reasons["ARIZA-ELK"]["id"]))
+        did = cur.fetchone()["id"]
+    db.commit()
+    assert client.patch(f"/api/downtimes/{did}", headers=users["operator"], json={"reason_id": reasons["ARIZA-MEK"]["id"]}).status_code == 200
+    with db.cursor() as cur:
+        cur.execute("SELECT reason_source, plc_fault_code FROM dbo.downtime_logs WHERE id = %s", (did,))
+        assert cur.fetchone() == {"reason_source": "operator", "plc_fault_code": 205}
+    client.patch(f"/api/downtimes/{did}", headers=users["operator"], json={"reason_id": None})
+    with db.cursor() as cur:
+        cur.execute("SELECT reason_source, plc_fault_code FROM dbo.downtime_logs WHERE id = %s", (did,))
+        assert cur.fetchone() == {"reason_source": None, "plc_fault_code": 205}
+
+
 def test_manual_scrap_links_running_order(client, admin, users):
     m = make_line_and_machine(client, admin, scrap_source="manual")
     p = _product(client, admin, m["id"])

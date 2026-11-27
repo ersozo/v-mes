@@ -267,8 +267,9 @@ def assign_downtime(downtime_id: int, body: DowntimeAssign, user: TokenUser = De
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Duruş nedeni bulunamadı veya pasif")
     execute(conn, """
         UPDATE dbo.downtime_logs SET reason_id = %s, note = %s,
-               assigned_by = %s, assigned_at = SYSUTCDATETIME()
-        WHERE id = %s""", (body.reason_id, body.note, user.id if body.reason_id is not None else None, downtime_id))
+               assigned_by = %s, assigned_at = SYSUTCDATETIME(), reason_source = %s
+        WHERE id = %s""", (body.reason_id, body.note, user.id if body.reason_id is not None else None,
+                           "operator" if body.reason_id is not None else None, downtime_id))
     conn.commit()
     return _fmt_downtimes(conn, [fetch_one(conn, _DOWNTIME_SELECT + " WHERE d.id = %s", (downtime_id,))])[0]
 

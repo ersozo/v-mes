@@ -138,13 +138,14 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 | `work_patterns`, `work_pattern_shifts` | Çalışma düzeni: fabrikanın vardiyalarından seçilmiş adlı küme ("1 vardiya", "3 vardiya"; boş → üretim yok) |
 | `line_plans` | `line_id`, `pattern_id`, `start_date`, `end_date` (NULL → süresiz), `created_by` — hat planı; aralıklar çakışmaz |
 | `downtime_reasons` | `id`, `code`, `name`, `category` (`unplanned` \| `planned` \| `changeover` …), `parent_id`, `color` (isteğe bağlı palet anahtarı; NULL → kategori rengi) |
+| `machine_fault_codes` | `machine_id`, `code` (≠ 0), `plc_text` (TIA'daki açıklama), `reason_id` (NULL = henüz bir nedene bağlanmadı; neden silinirse NULL olur) — makineye özel PLC arıza kodu → duruş nedeni listesi (§14.2) |
 | `users` | `id`, `username`, `password_hash` (argon2), `role`, `is_active` |
 
 **`tags_json` yapısı** (her eleman):
 ```json
 { "name": "total_count", "address": "DB1,DINT2", "role": "total_count", "unit": "pcs" }
 ```
-`role` değerleri: `total_count`, `scrap_count`, `running` (durum), `state_code`, `process` (serbest analog/dijital değer). Bir makinede `total_count` zorunludur; `state_source = 'tag'` ise `running` veya `state_code`, `scrap_source = 'plc'` ise `scrap_count` zorunludur. Adres formatı `node-red-contrib-s7` sözdizimini izler (`DB<no>,<TİP><bayt>[.<bit>]`; tipler X, BYTE, INT, WORD, DINT, DWORD, REAL). v1'de yalnızca DB adresleri desteklenir. Sayaç rolleri yalnızca DINT/DWORD/WORD olabilir: işaretli INT taşınca negatife düşer ve sıfırlanmadan ayırt edilemez. Kurallar `packages/contracts/src/plc.ts` içindedir.
+`role` değerleri: `total_count`, `scrap_count`, `running` (durum), `state_code`, `fault_code` (arıza kodu; 0 = arıza yok, yalnızca duruş nedenini belirler, §14.2), `process` (serbest analog/dijital değer). Bir makinede `total_count` zorunludur; `state_source = 'tag'` ise `running` veya `state_code`, `scrap_source = 'plc'` ise `scrap_count` zorunludur. Adres formatı `node-red-contrib-s7` sözdizimini izler (`DB<no>,<TİP><bayt>[.<bit>]`; tipler X, BYTE, INT, WORD, DINT, DWORD, REAL). v1'de yalnızca DB adresleri desteklenir. Sayaç rolleri yalnızca DINT/DWORD/WORD olabilir: işaretli INT taşınca negatife düşer ve sıfırlanmadan ayırt edilemez. Kurallar `packages/contracts/src/plc.ts` içindedir.
 
 ### 5.2. Operasyonel Veri
 | Tablo | Önemli alanlar |
@@ -152,7 +153,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 | `production_orders` | `id`, `order_no`, `product_id`, `machine_id`, `target_qty`, `status` (`planned` \| `running` \| `paused` \| `done` \| `cancelled`), `started_at`, `ended_at`. Makine başına tek `running` iş emri (filtreli unique index). |
 | `production_order_runs` | İş emrinin gerçekten çalıştığı aralıklar (duraklat/devam). Performance hesabında hangi zamanda hangi ürünün geçerli olduğunu belirler. |
 | `machine_state_intervals` | `machine_id`, `state` (`running` \| `stopped` \| `offline`), `start_ts`, `end_ts` (açık aralıkta NULL) |
-| `downtime_logs` | `id`, `machine_id`, `start_ts`, `end_ts`, `reason_id` (NULL = atanmamış), `assigned_by`, `note` |
+| `downtime_logs` | `id`, `machine_id`, `start_ts`, `end_ts`, `reason_id` (NULL = atanmamış), `reason_source` (`plc` \| `operator`; neden boşsa NULL), `plc_fault_code` (duruş için seçilen ham PLC kodu; operatör nedeni değiştirse de korunur), `assigned_by`, `note` |
 | `manual_scrap_entries` | `machine_id`, `production_order_id`, `ts`, `qty`, `reason`, `entered_by` |
 
 ### 5.3. Zaman Serisi
@@ -184,6 +185,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
    - `offline`: `status.online = false` veya `3 × poll_ms` (min. 30 sn) boyunca telemetri gelmemesi.
    - Her geçişte `machine_state_intervals` kapatılır/açılır. `running → stopped` geçişinde `downtime_logs`'a nedeni boş bir kayıt açılır; tekrar `running` olunca kapatılır.
    - Mikro duruşlar: `plant_settings.min_downtime_seconds` (varsayılan 60 sn) altındaki duruşlar downtime kaydı açmaz ama durum aralığında görünür (Performance kaybına yansır).
+   - **PLC arıza kodu** (§14.2): makinede `fault_code` tag'i varsa değişimleri bellekte tutulur. Duruş kaydı açılırken `[başlangıç − FAULT_PRE_SECONDS, başlangıç + FAULT_POST_SECONDS]` (varsayılan 5 / 30 sn; sonrası en fazla `min_downtime_seconds`) penceresinde **başlayan** ilk sıfır dışı kod, yoksa duruş anında hâlâ aktif olan (daha önce başlamış) kod `plc_fault_code` olarak yazılır. Neden aynı `INSERT`'te `machine_fault_codes`'tan atanır (`reason_source = 'plc'`; pasif neden atanmaz); eşlenmemişse neden boş kalır. Duruş sırasında gelen sonraki kodlar nedeni değiştirmez.
 5. **Canlı yayın (Socket.io):** Bağlantı JWT ile doğrulanır (`handshake.auth.token`; HS256, `JWT_SECRET` API ile paylaşılır; zorunlu claim'ler: `sub`, `role`, `type: "access"`). İstemci `subscribe { room }` ile `plant`, `line:{id}` veya `machine:{id}` odalarına katılır. Bağlanınca `snapshot` (tüm makinelerin durumu + son telemetri + edge durumu) gönderilir. Canlı olaylar: `telemetry` (makine başına en fazla 1/sn), `state`, `downtime_opened`, `downtime_closed`, `edge`.
 6. **Sağlık:** `GET /health` → MQTT/DB bağlantısı, tampon boyutu, son yazım zamanı, reddedilen/tekrarlanan mesaj sayıları.
 
@@ -498,7 +500,7 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 
 ### 14.2. Aşama 10 taslağı — PLC arıza kodundan otomatik duruş nedeni
 
-> **Durum (2026-11-27):** Taslak. Uygulama sırası en altta.
+> **Durum (2026-11-27):** Adım 2 uygulandı (V009, `fault_code` rolü, ingestion kod seçimi ve SQL eşleme; operatör atamasında `reason_source = 'operator'`). §5 ve §6 güncellendi. Kalan: adım 3–4.
 
 **Amaç:** Bazı makinelerde PLC, duruşun nedenini bir arıza kodu olarak veriyor. Bu kod ile duruş nedeni operatörün elle girmesi yerine otomatik atanır. Operatör yalnızca eşlenmemiş kodlarda ve PLC'nin yanlış söylediği durumlarda müdahale eder.
 
@@ -520,9 +522,10 @@ Yeni hatlardan, PLC'si fabrika ağında olan tek bir makine seçilir. Sırasıyl
 - Makine başına arıza kodu değişimleri (zaman, değer) son birkaç dakika için bellekte tutulur. Değer zaten telemetriyle `machine_telemetry`'ye yazıldığı için ayrıca saklanmaz.
 - Duruş kaydı, duruş başladıktan `min_downtime_seconds` sonra açılır (§6 madde 4). O ana kadar kod okunmuş olur; kayıt **nedeniyle birlikte** açılır, sonradan güncelleme gerekmez.
 - **Kod seçimi (ilk sinyal ilkesi):**
-  1. Duruş anında (±5 sn tolerans) aktif olan sıfır dışı kod varsa o alınır.
-  2. Yoksa duruştan sonraki ilk 30 sn içinde ilk görünen sıfır dışı kod alınır.
+  1. Duruştan en fazla 5 sn önce ile 30 sn sonra arasında **başlayan** ilk sıfır dışı kod alınır.
+  2. Yoksa daha önce başlamış ve duruş anında (5 sn toleransla) hâlâ aktif olan kod alınır (ör. makine arızadan sonra çevrimi bitirip durdu).
   3. Yoksa kod yoktur.
+  Makine çalışırken de süren bir kod (uyarı veya durum kodu) pencere içinde başlayan yeni bir koda üstün gelmez (dev ortamında simülatörün `state_code`'u ile görüldü: çalışırken 1 olduğu için duruşa 1 atanıyordu).
   Duruş sırasında kodun değişmesi nedeni değiştirmez: ilk arıza çoğu zaman ikincil alarmları tetikler. Duruş kod değişiminde bölünmez. Süreler (`FAULT_PRE_SECONDS=5`, `FAULT_POST_SECONDS=30`) ayardır; `FAULT_POST_SECONDS` `min_downtime_seconds`'tan büyük olamaz, yoksa kayıt açıldığında pencere henüz kapanmamış olur.
 - **Eşleme SQL'de yapılır:** Ingestion yalnızca kodu yazar. `INSERT` aynı ifadede `machine_fault_codes`'tan `reason_id`'yi okur ve bulursa `reason_source = 'plc'` yazar. Eşleme tablosu değişince ingestion'ın yeniden yüklenmesi gerekmez.
 - Kod yoksa veya eşlenmemişse neden boş kalır ve operatöre sorulur (bugünkü davranış). Ham kod yine yazılır.

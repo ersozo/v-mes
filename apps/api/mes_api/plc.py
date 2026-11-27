@@ -27,13 +27,15 @@ _TYPE_ALIASES: dict[str, S7DataType] = {
 }
 _TYPE_SIZE: dict[str, int] = {"X": 1, "BYTE": 1, "INT": 2, "WORD": 2, "DINT": 4, "DWORD": 4, "REAL": 4}
 
-TagRole = Literal["total_count", "scrap_count", "running", "state_code", "process"]
-_SINGLE_ROLES = {"total_count", "scrap_count", "running", "state_code"}
+TagRole = Literal["total_count", "scrap_count", "running", "state_code", "fault_code", "process"]
+_SINGLE_ROLES = {"total_count", "scrap_count", "running", "state_code", "fault_code"}
 _ROLE_TYPES: dict[str, set[str]] = {
     "total_count": {"DINT", "DWORD", "WORD"},
     "scrap_count": {"DINT", "DWORD", "WORD"},
     "running": {"X", "BYTE", "INT", "WORD", "DINT"},
     "state_code": {"BYTE", "INT", "WORD", "DINT", "DWORD"},
+    # Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2)
+    "fault_code": {"BYTE", "INT", "WORD", "DINT"},
     "process": {"X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"},
 }
 

@@ -225,16 +225,26 @@ export class Store {
         COMMIT;`);
   }
 
-  async openDowntime(machineId: number, start: Date): Promise<number | null> {
+  /**
+   * Duruş kaydı açar. PLC arıza kodu verilmişse neden makinenin kod listesinden (machine_fault_codes) aynı ifadede
+   * atanır; eşleme ingestion'a yüklenmediği için listedeki değişiklikler hemen geçerlidir. Pasif neden atanmaz.
+   */
+  async openDowntime(machineId: number, start: Date, faultCode: number | null = null): Promise<{ id: number; reasonId: number | null } | null> {
     const r = await this.pool
       .request()
       .input("m", sql.Int, machineId)
       .input("start", sql.DateTime2(3), start)
+      .input("code", sql.Int, faultCode)
       .query(`
-        INSERT INTO dbo.downtime_logs (machine_id, start_ts)
-        OUTPUT inserted.id
-        SELECT @m, @start WHERE NOT EXISTS (SELECT 1 FROM dbo.downtime_logs WHERE machine_id = @m AND end_ts IS NULL);`);
-    return r.recordset[0]?.id ?? null;
+        INSERT INTO dbo.downtime_logs (machine_id, start_ts, plc_fault_code, reason_id, reason_source)
+        OUTPUT inserted.id, inserted.reason_id
+        SELECT @m, @start, @code, r.id, CASE WHEN r.id IS NULL THEN NULL ELSE 'plc' END
+        FROM (SELECT 1 AS one) x
+        LEFT JOIN dbo.machine_fault_codes f ON f.machine_id = @m AND f.code = @code
+        LEFT JOIN dbo.downtime_reasons r ON r.id = f.reason_id AND r.is_active = 1
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.downtime_logs WHERE machine_id = @m AND end_ts IS NULL);`);
+    const row = r.recordset[0];
+    return row ? { id: row.id, reasonId: row.reason_id ?? null } : null;
   }
 
   async closeDowntime(machineId: number, end: Date): Promise<number | null> {

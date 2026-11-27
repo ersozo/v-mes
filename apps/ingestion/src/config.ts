@@ -26,6 +26,10 @@ const schema = z.object({
   COUNTER_MAX_DELTA: z.coerce.number().int().min(1).default(10_000),
   // Bu süreden uzun okuma boşluğundan sonraki sayaç artışı "zamanı bilinmeyen üretim" olarak yazılır (OEE'ye girmez)
   COUNTER_GAP_SECONDS: z.coerce.number().int().min(10).default(300),
+  // Duruşun arıza kodu, duruş anından bu kadar önce/sonra aktif olan ilk koddur (ARCHITECTURE §14.2).
+  // Sonrası en fazla min_downtime_seconds olabilir: kayıt o anda açılır ve neden o anda belirlenir.
+  FAULT_PRE_SECONDS: z.coerce.number().int().min(0).max(60).default(5),
+  FAULT_POST_SECONDS: z.coerce.number().int().min(0).max(600).default(30),
   /** Bu kadar ileri tarihli zaman damgaları reddedilir (saat hatası). */
   MAX_CLOCK_SKEW_MS: z.coerce.number().int().default(5 * 60_000),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),

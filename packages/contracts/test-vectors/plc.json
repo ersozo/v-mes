@@ -19,6 +19,8 @@
       { "name": "total_count", "address": "DB1,WORD0", "role": "total_count", "unit": "pcs" },
       { "name": "running", "address": "DB1,X8.0", "role": "running" },
       { "name": "state_code", "address": "DB1,INT10", "role": "state_code" },
+      { "name": "ariza_kodu", "address": "DB200,WORD20", "role": "fault_code" },
+      { "name": "ariza_kodu", "address": "DB200,BYTE20", "role": "fault_code" },
       { "name": "temp", "address": "DB1,REAL8", "role": "process", "unit": "°C" },
       { "name": "ist3_kosu", "address": "DB200,X912.2", "role": "process", "station": 3, "station_signal": "running" },
       { "name": "running", "address": "DB200,X952.2", "role": "running", "station": 7, "station_signal": "running" }
@@ -26,6 +28,8 @@
     "invalid": [
       { "name": "total_count", "address": "DB1,INT0", "role": "total_count" },
       { "name": "running", "address": "DB1,REAL8", "role": "running" },
+      { "name": "ariza_kodu", "address": "DB200,X20.0", "role": "fault_code" },
+      { "name": "ariza_kodu", "address": "DB200,REAL20", "role": "fault_code" },
       { "name": "Total", "address": "DB1,DINT0", "role": "total_count" },
       { "name": "1abc", "address": "DB1,DINT0", "role": "process" },
       { "name": "x", "address": "DB1,DINT0", "role": "unknown" },
@@ -62,6 +66,10 @@
       [
         { "name": "a", "address": "DB1,X0.0", "role": "process", "station": 1, "station_signal": "running" },
         { "name": "b", "address": "DB1,X0.1", "role": "process", "station": 1, "station_signal": "running" }
+      ],
+      [
+        { "name": "a", "address": "DB1,WORD0", "role": "fault_code" },
+        { "name": "b", "address": "DB1,WORD2", "role": "fault_code" }
       ]
     ]
   }
