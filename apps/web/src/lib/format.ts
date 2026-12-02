@@ -51,9 +51,25 @@ export function clock(seconds: number): string {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
+/**
+ * Saat dilimine göre önbelleğe alınmış Intl.DateTimeFormat. Biçimlendiriciyi kurmak pahalıdır (biçimlemenin
+ * yüzlerce katı); grafik eksenleri etiket yerleşimi için her çizimde onlarca kez çağırır.
+ */
+function cachedFormat(locale: string, opts: Intl.DateTimeFormatOptions): () => Intl.DateTimeFormat {
+  let tz: string | null = null;
+  let f: Intl.DateTimeFormat | null = null;
+  return () => {
+    if (!f || tz !== plantTz) {
+      tz = plantTz;
+      f = new Intl.DateTimeFormat(locale, { timeZone: plantTz, ...opts });
+    }
+    return f;
+  };
+}
+
 function fmt(opts: Intl.DateTimeFormatOptions) {
-  return (iso: string | null | undefined) =>
-    iso ? new Intl.DateTimeFormat("tr-TR", { timeZone: plantTz, ...opts }).format(new Date(iso)) : "—";
+  const get = cachedFormat("tr-TR", opts);
+  return (iso: string | null | undefined) => (iso ? get().format(new Date(iso)) : "—");
 }
 
 export const time = fmt({ hour: "2-digit", minute: "2-digit" });
@@ -65,22 +81,22 @@ export function since(iso: string | null | undefined, now = Date.now()): number 
   return iso ? (now - new Date(iso).getTime()) / 1000 : 0;
 }
 
+const PARTS: Intl.DateTimeFormatOptions = { hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" };
+const partsUS = cachedFormat("en-US", PARTS);
+const partsCA = cachedFormat("en-CA", PARTS);
+
 /** Fabrika yerel saatinde bir tarih/saatı UTC ISO'ya çevirir (datetime-local girişleri için). */
 export function localInputToIso(value: string): string {
   // value: "2026-10-19T08:00" (fabrika saati). Ofseti hedef saat diliminden hesapla.
   const asUtc = new Date(value + ":00Z");
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: plantTz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-  }).formatToParts(asUtc);
+  const parts = partsUS().formatToParts(asUtc);
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
   const shown = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
   return new Date(asUtc.getTime() - (shown - asUtc.getTime())).toISOString();
 }
 
 export function isoToLocalInput(iso: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: plantTz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-  }).formatToParts(new Date(iso));
+  const parts = partsCA().formatToParts(new Date(iso));
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }

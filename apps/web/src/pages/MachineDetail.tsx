@@ -252,6 +252,9 @@ function StationsCard({ machineId, pollMs, className }: { machineId: number; pol
   );
 }
 
+/** Canlı sensör grafiğinin yeniden çizim aralığı (1 saatlik grafikte ~1 piksel). */
+const LIVE_REDRAW_MS = 5_000;
+
 /**
  * Son 1 saatin geçmişi + canlı değerler. Ortak pencere seçiliyse (bugünün içinde herhangi bir aralık) o aralığın
  * ayrıntılı verisi ayrıca çekilir ve kaba verinin o aralıktaki kısmının yerine geçer; pencere canlıyı takip etmez.
@@ -314,8 +317,11 @@ function ProcessTagChart({
     staleTime: Infinity,
   });
 
+  // Canlı noktalar her okumada biriktirilir ama grafik ~1 piksellik zaman adımında bir yeniden çizilir:
+  // 1 saatlik grafikte piksel başına ~5 sn düşer, her saniye çizmek görünmez ama tam çizim maliyeti öder.
+  // Eksen de bu çizim anına sabitlenir (her yeniden işlemede kayan eksen grafiği baştan kurdururdu).
   const liveRef = useRef<TelemetryPoint[]>([]);
-  const [, bump] = useState(0);
+  const [drawnAt, setDrawnAt] = useState(() => Date.now());
   useEffect(() => {
     if (liveValue === undefined || !liveTs) return;
     const t = new Date(liveTs).getTime();
@@ -324,8 +330,8 @@ function ProcessTagChart({
     arr.push({ t, avg: liveValue, min: liveValue, max: liveValue });
     const cutoff = Date.now() - 3_600_000;
     while (arr.length && arr[0]!.t < cutoff) arr.shift();
-    bump((x) => x + 1);
-  }, [liveValue, liveTs]);
+    if (Date.now() - drawnAt >= LIVE_REDRAW_MS) setDrawnAt(Date.now());
+  }, [liveValue, liveTs, drawnAt]);
 
   const toPoints = (r: TelemetryResponse | undefined) => (r?.series[tag] ?? []).map((p) => ({ t: new Date(p.ts).getTime(), avg: p.avg, min: p.min, max: p.max }));
   const coarse = useMemo(() => {
@@ -333,7 +339,7 @@ function ProcessTagChart({
     const lastHist = hist.length ? hist[hist.length - 1]!.t : 0;
     return [...hist, ...liveRef.current.filter((p) => p.t > lastHist)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history.data, tag, liveRef.current.length]);
+  }, [history.data, tag, drawnAt]);
   const points = useMemo(() => {
     if (!view || !detail.data) return coarse;
     // Ayrıntılı veri kendi aralığında kaba verinin yerine geçer; dışında (kaydırırken yeni veri gelene kadar) kaba veri
@@ -345,9 +351,8 @@ function ProcessTagChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coarse, detail.data, view !== null, tag]);
 
-  const now = Date.now();
-  const base = { from: now - 3_600_000, to: now };
-  const zoom = useTimeZoom({ base, bounds: { from: Math.min(dayFrom ?? base.from, base.from), to: now }, view, onViewChange });
+  const base = { from: drawnAt - 3_600_000, to: drawnAt };
+  const zoom = useTimeZoom({ base, bounds: { from: Math.min(dayFrom ?? base.from, base.from), to: drawnAt }, view, onViewChange });
   const hhmm = (v: number) => time(new Date(v).toISOString());
 
   return (
