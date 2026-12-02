@@ -246,3 +246,30 @@ def test_stations_run_ratio_and_bottleneck(client, admin, users, db):
     plain = make_line_and_machine(client, admin)
     assert client.get(f"/api/reports/stations?machine_id={plain['id']}&preset=today", headers=users["viewer"]).json()["stations"] == []
     assert client.get("/api/reports/stations?machine_id=999999&preset=today", headers=users["viewer"]).status_code == 404
+
+
+def test_live_machine_filter(client, admin, users, isolated_shift):
+    """Canlı panelde seçilen birimler: özet yalnızca seçili makinelerden, seçimi olmayan fabrika listede yok."""
+    v = users["viewer"]
+    a = make_line_and_machine(client, admin, site_id=isolated_shift["site_id"])
+    b = make_line_and_machine(client, admin, site_id=isolated_shift["site_id"])
+    other = make_line_and_machine(client, admin, site_id=make_site(client, admin)["id"])
+
+    live = client.get(f"/api/oee/live?machines={a['id']},{b['id']}", headers=v).json()
+    assert {m["machine_id"] for m in live["machines"]} == {a["id"], b["id"]}
+    assert [x["site_id"] for x in live["sites"]] == [isolated_shift["site_id"]]
+    assert live["window"] == live["sites"][0]["window"]
+
+    # Tek makine seçimi, o makinenin kendi kapsamıyla aynı özeti verir
+    one = client.get(f"/api/oee/live?machines={other['id']}", headers=v).json()
+    alone = client.get(f"/api/oee/live?scope=machine&id={other['id']}", headers=v).json()
+    assert one["summary"] == alone["summary"] and [m["machine_id"] for m in one["machines"]] == [other["id"]]
+
+    # Bilinmeyen id'ler yok sayılır: boş özet, ama pencere bilgisi döner
+    none = client.get("/api/oee/live?machines=999999999", headers=v).json()
+    assert none["machines"] == [] and none["summary"]["total_count"] == 0 and len(none["sites"]) == 1
+
+    # Parametresiz davranış değişmez; bozuk liste reddedilir
+    assert len(client.get("/api/oee/live", headers=v).json()["machines"]) >= 3
+    assert client.get("/api/oee/live?machines=1,x", headers=v).status_code == 422
+    assert client.get("/api/oee/live?machines=", headers=v).status_code == 200

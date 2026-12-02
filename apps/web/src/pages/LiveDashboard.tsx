@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { Gauge, Timer } from "lucide-react";
+import { Gauge, SlidersHorizontal, Timer } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { Meter, StatTile } from "../components/figures";
+import { ScopeDialog } from "../components/ScopeTree";
 import { useSites } from "../components/SitePicker";
 import { STATE_META, StateBadge } from "../components/state";
-import { Card, cn, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
+import { Button, Card, cn, Empty, ErrorBox, PageHeader, Spinner } from "../components/ui";
 import { api } from "../lib/api";
+import { buildScopeTree, describeScope, resolveScope, useDashboardScope } from "../lib/dashboard-scope";
 import { clock, duration, num, pct, since, time } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { liveCycle } from "../lib/cycle";
@@ -14,19 +17,34 @@ import type { HierarchyArea, LiveOee, Machine, ProductionOrder } from "../lib/ty
 
 export function LiveDashboard() {
   const hierarchy = useQuery({ queryKey: ["hierarchy"], queryFn: () => api<HierarchyArea[]>("/api/hierarchy") });
-  const live = useQuery({ queryKey: ["oee-live"], queryFn: () => api<LiveOee>("/api/oee/live"), refetchInterval: 30_000 });
+  const sites = useSites().data ?? [];
+  // Kullanıcının panelde görmek istediği birimler (boş = hepsi); özet kutular da yalnızca bunlardan hesaplanır
+  const [scope, setScope] = useDashboardScope();
+  const [editing, setEditing] = useState(false);
+  const tree = buildScopeTree(hierarchy.data ?? [], sites);
+  const visible = hierarchy.data ? resolveScope(tree, scope) : null;
+  const machinesParam = visible ? [...visible].sort((a, b) => a - b).join(",") : "";
+  const live = useQuery({
+    queryKey: ["oee-live", machinesParam],
+    queryFn: () => api<LiveOee>(`/api/oee/live${machinesParam ? `?machines=${machinesParam}` : ""}`),
+    // Seçim varsa hiyerarşi çözülmeden (ya da hiç makine kalmamışsa) tüm fabrikanın özeti istenmez
+    enabled: scope.length === 0 || (visible !== null && visible.size > 0),
+    refetchInterval: 30_000,
+  });
   const orders = useQuery({
     queryKey: ["orders", "running"],
     queryFn: () => api<ProductionOrder[]>("/api/production-orders?status=running"),
     refetchInterval: 30_000,
   });
   const machinesLive = useLive((s) => s.machines);
-  const sites = useSites().data ?? [];
 
   if (hierarchy.isLoading) return <Spinner />;
   if (hierarchy.error) return <ErrorBox error={hierarchy.error} onRetry={() => hierarchy.refetch()} />;
 
-  const all = (hierarchy.data ?? []).flatMap((a) => a.lines.flatMap((l) => l.machines)).filter((m) => m.is_active);
+  const shown = (m: Machine) => m.is_active && (!visible || visible.has(m.id));
+  const defined = (hierarchy.data ?? []).flatMap((a) => a.lines.flatMap((l) => l.machines)).filter((m) => m.is_active);
+  const all = defined.filter(shown);
+  const scopeNames = describeScope(tree, scope);
   const counts = { running: 0, stopped: 0, offline: 0 };
   for (const m of all) {
     const st = machinesLive[m.id]?.state;
@@ -49,12 +67,13 @@ export function LiveDashboard() {
     </div>
   );
   const areaSection = (area: HierarchyArea) => {
-    const solo = area.lines.filter((l) => l.is_standalone).flatMap((l) => l.machines.filter((m) => m.is_active));
+    const solo = area.lines.filter((l) => l.is_standalone).flatMap((l) => l.machines.filter(shown));
+    if (!solo.length && !area.lines.some((l) => !l.is_standalone && l.machines.some(shown))) return null;
     return (
       <section key={area.id} className="mb-8">
         <h2 className="mb-3 text-[13px] font-semibold tracking-wide text-muted uppercase">{area.name}</h2>
         {area.lines.filter((l) => !l.is_standalone).map((line) => {
-          const machines = line.machines.filter((m) => m.is_active);
+          const machines = line.machines.filter(shown);
           if (!machines.length) return null;
           return (
             <div key={line.id} className="mb-5">
@@ -72,7 +91,20 @@ export function LiveDashboard() {
   return (
     <div className="mx-auto max-w-[1600px]">
       <PageHeader title="Canlı panel"
-        subtitle={!w ? "Vardiya bilgisi yükleniyor" : multiSite ? (live.data?.sites ?? []).map((x) => `${x.site_name}: ${windowText(x.window)}`).join("  ·  ") : windowText(w)} />
+        subtitle={!w ? "Vardiya bilgisi yükleniyor" : multiSite ? (live.data?.sites ?? []).map((x) => `${x.site_name}: ${windowText(x.window)}`).join("  ·  ") : windowText(w)}
+        actions={defined.length > 0 && (
+          <Button size="sm" icon={<SlidersHorizontal className="size-4" />} onClick={() => setEditing(true)}>Paneli düzenle</Button>
+        )} />
+
+      {scope.length > 0 && (
+        <div className="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px]" role="status">
+          <span className="text-ink-2">Görünüm:</span>
+          <span className="font-medium">{scopeNames.length ? scopeNames.join(", ") : "—"}</span>
+          <span className="text-muted">· {all.length}/{defined.length} makine</span>
+          <button type="button" className="ml-auto font-medium text-accent hover:underline" onClick={() => setScope([])}>Tümünü göster</button>
+        </div>
+      )}
+      <ScopeDialog open={editing} onClose={() => setEditing(false)} tree={tree} value={scope} onApply={setScope} />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile className="col-span-2" hero label="Vardiya OEE" value={pct(live.data?.summary.oee)} meter={live.data?.summary.oee ?? null}
@@ -81,7 +113,7 @@ export function LiveDashboard() {
               ? "Bu vardiyada planlı üretim yok"
               : live.data && live.data.summary.oee === null && live.data.summary.unattributed_count > 0
                 ? `${num(live.data.summary.unattributed_count)} adet iş emri olmadan üretildi; performans ve OEE hesaplanamıyor`
-                : `${num(live.data?.summary.total_count)} adet · ${all.length} makine`
+                : `${num(live.data?.summary.total_count)} adet · ${all.length} makine${scope.length ? " (seçili)" : ""}`
           } />
         {(["running", "stopped", "offline"] as const).map((s) => (
           <StatTile
@@ -100,7 +132,14 @@ export function LiveDashboard() {
         ))}
       </div>
 
-      {all.length === 0 ? (
+      {defined.length > 0 && all.length === 0 ? (
+        <Card>
+          <Empty title="Seçtiğiniz birimlerde etkin makine yok" icon={<Gauge className="size-8" />}>
+            Birimler kaldırılmış ya da makineleri devre dışı bırakılmış olabilir.{" "}
+            <button type="button" className="font-medium text-accent hover:underline" onClick={() => setScope([])}>Tümünü göster</button>
+          </Empty>
+        </Card>
+      ) : all.length === 0 ? (
         <Card>
           <Empty title="Henüz makine tanımlanmamış" icon={<Gauge className="size-8" />}>
             PLC konfigüratöründen alan, hat ve makine ekleyin.
@@ -111,7 +150,7 @@ export function LiveDashboard() {
           ? sites.map((site) => {
               const areas = (hierarchy.data ?? []).filter((a) => a.site_id === site.id);
               const sw = siteWindows.get(site.id);
-              if (!areas.length) return null;
+              if (!areas.some((a) => a.lines.some((l) => l.machines.some(shown)))) return null;
               return (
                 <div key={site.id} className="mb-10">
                   <h2 className="mb-4 flex flex-wrap items-baseline gap-x-3 border-b border-line pb-2 text-lg font-semibold">

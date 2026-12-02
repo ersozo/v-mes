@@ -381,14 +381,21 @@ def stations(machine_id: int, from_: str | None = Query(default=None, alias="fro
 # --- Canlı vardiya özeti (operatör ekranı / canlı panel) --------------------------------------
 
 @router.get("/oee/live")
-def live(conn: pymssql.Connection = Depends(get_db), scope: ScopeT = "plant", id: int | None = None) -> dict:  # noqa: A002
+def live(conn: pymssql.Connection = Depends(get_db), scope: ScopeT = "plant", id: int | None = None,  # noqa: A002
+         machines: str | None = Query(default=None, description="virgülle ayrılmış makine id'leri: yalnızca bunlar toplanır")) -> dict:
     """Mevcut vardiya için makine başına OEE özeti. Aktif vardiya yoksa bugünün verisi döner.
 
     Kapsam birden çok fabrikayı içeriyorsa her fabrika kendi vardiyasıyla hesaplanır (``sites``); üst düzey
-    ``window`` ilk fabrikanınkidir, ``summary`` hepsinin toplamıdır.
+    ``window`` ilk fabrikanınkidir, ``summary`` hepsinin toplamıdır. ``machines`` verilirse (canlı panelde kullanıcının
+    seçtiği birimler) her fabrikada yalnızca o makineler toplanır ve seçili makinesi olmayan fabrikalar ``sites``'ta yer almaz.
     """
+    only = _parse_ids(machines)
     names = {r["id"]: r["name"] for r in fetch_all(conn, "SELECT id, name FROM dbo.sites ORDER BY sort_order, id")}
-    parts = [_live_part(conn, "site", sid) for sid in names] if scope == "plant" and len(names) > 1 else [_live_part(conn, scope, id)]
+    parts = ([_live_part(conn, "site", sid, only) for sid in names] if scope == "plant" and len(names) > 1
+             else [_live_part(conn, scope, id, only)])
+    if only is not None:
+        # Pencere bilgisi için en az bir parça kalır (seçimde hiç makine yoksa özet boş döner)
+        parts = [p for p in parts if p[2]] or parts[:1]
     acc = OeeResult(machine_count=0)
     for _, result, _ in parts:
         acc = acc + result
@@ -399,14 +406,30 @@ def live(conn: pymssql.Connection = Depends(get_db), scope: ScopeT = "plant", id
             "machines": machines, "sites": sites}
 
 
-def _live_part(conn: pymssql.Connection, scope: str, scope_id: int | None) -> tuple[Ctx, OeeResult, list[dict]]:
-    """Tek fabrikalı kapsamın mevcut vardiyası: (bağlam, toplam, makine satırları)."""
+def _parse_ids(raw: str | None) -> set[int] | None:
+    """"1,2,3" → {1, 2, 3}; boş/verilmemiş → None (süzme yok)."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        ids = {int(x) for x in raw.split(",") if x.strip()}
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "machines virgülle ayrılmış sayılar olmalı") from None
+    if len(ids) > 1000:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "en fazla 1000 makine seçilebilir")
+    return ids
+
+
+def _live_part(conn: pymssql.Connection, scope: str, scope_id: int | None,
+               only: set[int] | None = None) -> tuple[Ctx, OeeResult, list[dict]]:
+    """Tek fabrikalı kapsamın mevcut vardiyası: (bağlam, toplam, makine satırları). ``only`` verilirse yalnızca o makineler."""
     try:
         ctx = Ctx(conn, scope, scope_id, "current_shift", None, None)
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
         ctx = Ctx(conn, scope, scope_id, "today", None, None)
+    if only is not None:
+        ctx.machines = [m for m in ctx.machines if m.id in only]
     data = load_machine_data(ctx.conn, ctx.machines, ctx.start, ctx.end)
     machines = []
     acc = OeeResult(machine_count=0)

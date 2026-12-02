@@ -53,6 +53,53 @@ test.describe("canlı izleme", () => {
   });
 });
 
+test.describe("canlı panel görünümü", () => {
+  test("birim seçimi kartları ve özeti süzer; adreste ve tarayıcıda saklanır, sıfırlanır", async ({ page }) => {
+    await login(page);
+    const cards = page.locator('a[href^="/machines/"]');
+    await expect(cards).toHaveCount(4);
+
+    // Yalnızca CNC hattı
+    await page.getByRole("button", { name: "Paneli düzenle" }).click();
+    const dialog = page.getByRole("dialog", { name: "Panelde gösterilecek birimler" });
+    await dialog.getByRole("button", { name: "Temizle" }).click();
+    await expect(dialog.getByRole("button", { name: "Uygula" })).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: /^CNC Hattı 1/ }).check();
+    // Özet kutular yalnızca seçili makinelerden hesaplanır
+    const oee = page.waitForRequest((r) => r.url().includes("/api/oee/live?machines="));
+    await dialog.getByRole("button", { name: "Uygula" }).click();
+    expect(decodeURIComponent((await oee).url()).split("machines=")[1]!.split(",")).toHaveLength(2);
+    await expect(cards).toHaveCount(2);
+    // Alanda yalnızca bu hat olduğundan en sade seçim alanın kendisi
+    await expect(page).toHaveURL(/goster=area(%3A|:)\d+/);
+    const strip = page.getByRole("status").filter({ hasText: "Görünüm:" });
+    await expect(strip).toContainText("Talaşlı İmalat");
+    await expect(strip).toContainText("2/4 makine");
+
+    // Yenilemede korunur
+    await page.reload();
+    await expect(cards).toHaveCount(2);
+
+    // Hattan bir makine çıkarılınca kalan makine tek tek tutulur
+    await page.getByRole("button", { name: "Paneli düzenle" }).click();
+    await dialog.getByRole("checkbox", { name: /^CNC Freze 02/ }).uncheck();
+    await dialog.getByRole("button", { name: "Uygula" }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(page).toHaveURL(/goster=machine(%3A|:)\d+/);
+
+    // Parametresiz adres kayıtlı tercihi kullanır
+    await page.goto("/");
+    await expect(cards).toHaveCount(1);
+    await expect(page).toHaveURL(/goster=/);
+
+    await strip.getByRole("button", { name: "Tümünü göster" }).click();
+    await expect(cards).toHaveCount(4);
+    await expect(page).not.toHaveURL(/goster=/);
+    await page.goto("/");
+    await expect(cards).toHaveCount(4);
+  });
+});
+
 test.describe("operatör", () => {
   test("nedeni girilmemiş duruşa neden atanır ve listeden düşer", async ({ page, request }) => {
     const token = await apiToken(request);

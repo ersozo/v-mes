@@ -187,6 +187,7 @@ export function Empty({ title, children, icon }: { title: string; children?: Rea
 
 export function Dialog({ open, onClose, title, children, footer, wide, size }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; size?: "xl" }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   // Yalnızca arka planda basılıp arka planda bırakılan tıklama kapatır. Tarayıcı, içeride basılıp dışarıda
   // bırakılan tıklamayı (ör. alandaki metni seçerken fare dışarı taştığında) ortak üst öğeye, yani <dialog>'a
   // yazar; bu yüzden yalnızca e.target'a bakmak formu istemeden kapatıyordu.
@@ -200,6 +201,7 @@ export function Dialog({ open, onClose, title, children, footer, wide, size }: {
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       onClose={onClose}
       onMouseDown={(e) => (pressedOnBackdrop.current = e.target === ref.current)}
       onClick={(e) => {
@@ -214,7 +216,7 @@ export function Dialog({ open, onClose, title, children, footer, wide, size }: {
       {open && (
         <div className="flex max-h-[90vh] flex-col">
           <div className="flex items-center justify-between border-b border-line px-5 py-3">
-            <h2 className="font-semibold">{title}</h2>
+            <h2 id={titleId} className="font-semibold">{title}</h2>
             <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-surface-2 hover:text-ink" aria-label="Kapat">
               <X className="size-4" />
             </button>
