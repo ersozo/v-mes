@@ -231,7 +231,9 @@ export function ReportsPage() {
           empty={!timeline.data?.machines.length}
           legend={ganttLegend}
         >
-          {() => timeline.data && <Gantt data={timeline.data} />}
+          {() =>
+            // key: rapor aralığı değişince yakınlaştırma sıfırlanır
+            timeline.data && <Gantt key={`${timeline.data.window.from}|${timeline.data.window.to}`} data={timeline.data} />}
         </ChartCard>
 
         <ChartCard<ProductionType>

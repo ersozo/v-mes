@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Cpu, Tag as TagIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -10,10 +10,11 @@ import { Button, Card, ErrorBox, PageHeader, Segmented, Spinner, Table } from ".
 import { Gantt, ganttLegend } from "../charts/Gantt";
 import { STATIONS_TYPES, StationsChart, StationsTable, type StationsType } from "../charts/Stations";
 import { TELEMETRY_TYPES, TelemetryChart, type TelemetryPoint, type TelemetryType } from "../charts/Telemetry";
+import { type TimeRange, useTimeZoom, ZoomReset } from "../charts/zoom";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { dateTime, duration, num, since, time } from "../lib/format";
-import { useNow } from "../lib/hooks";
+import { useDebounced, useNow } from "../lib/hooks";
 import { liveCycle } from "../lib/cycle";
 import { useLive } from "../lib/live";
 import type { Downtime, LiveOee, MachineDetail, StationsResponse, TelemetryResponse, TimelineResponse, UnmappedFaultCode } from "../lib/types";
@@ -23,6 +24,8 @@ export function MachineDetailPage() {
   const { user } = useAuth();
   const now = useNow(1000);
   const [assign, setAssign] = useState<Downtime | null>(null);
+  // Ortak zaman penceresi: durum geçmişinde veya bir sensör grafiğinde seçilen pencere hepsine uygulanır
+  const [view, setView] = useState<TimeRange | null>(null);
   const machine = useQuery({ queryKey: ["machine", id], queryFn: () => api<MachineDetail>(`/api/machines/${id}`) });
   const live = useLive((s) => s.machines[id], id);
   const downtimeVersion = useLive((s) => s.downtimeVersion);
@@ -95,7 +98,18 @@ export function MachineDetailPage() {
         <div className="space-y-4 lg:col-span-2">
           {stationsBeside && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} className="h-full" />}
           {processTags.map((t, i) => (
-            <ProcessTagChart key={t.name} machineId={id} tag={t.name} unit={t.unit} colorIndex={i} liveValue={live?.tags[t.name]} liveTs={live?.tags_ts ?? null} />
+            <ProcessTagChart
+              key={t.name}
+              machineId={id}
+              tag={t.name}
+              unit={t.unit}
+              colorIndex={i}
+              liveValue={live?.tags[t.name]}
+              liveTs={live?.tags_ts ?? null}
+              view={view}
+              onViewChange={setView}
+              dayFrom={timeline.data ? new Date(timeline.data.window.from).getTime() : null}
+            />
           ))}
         </div>
       </div>
@@ -104,7 +118,7 @@ export function MachineDetailPage() {
         <ChartCard id="m-timeline" title="Bugünkü durum geçmişi" loading={timeline.isFetching} error={timeline.error} empty={!timeline.data?.machines.length} legend={ganttLegend}>
           {() =>
             timeline.data && (
-              <Gantt data={timeline.data} onDowntimeClick={(dtId) => can(user, "operate") && setAssign(downtimes.data?.find((d) => d.id === dtId) ?? null)} />
+              <Gantt data={timeline.data} view={view} onViewChange={setView} onDowntimeClick={(dtId) => can(user, "operate") && setAssign(downtimes.data?.find((d) => d.id === dtId) ?? null)} />
             )
           }
         </ChartCard>
@@ -238,8 +252,32 @@ function StationsCard({ machineId, pollMs, className }: { machineId: number; pol
   );
 }
 
-/** Son 1 saatin geçmişi + canlı değerlerin eklenmesi. */
-function ProcessTagChart({ machineId, tag, unit, colorIndex, liveValue, liveTs }: { machineId: number; tag: string; unit?: string | null; colorIndex: number; liveValue?: number; liveTs: string | null }) {
+/**
+ * Son 1 saatin geçmişi + canlı değerler. Ortak pencere seçiliyse (bugünün içinde herhangi bir aralık) o aralığın
+ * ayrıntılı verisi ayrıca çekilir ve kaba verinin o aralıktaki kısmının yerine geçer; pencere canlıyı takip etmez.
+ */
+function ProcessTagChart({
+  machineId,
+  tag,
+  unit,
+  colorIndex,
+  liveValue,
+  liveTs,
+  view,
+  onViewChange,
+  dayFrom,
+}: {
+  machineId: number;
+  tag: string;
+  unit?: string | null;
+  colorIndex: number;
+  liveValue?: number;
+  liveTs: string | null;
+  view: TimeRange | null;
+  onViewChange: (v: TimeRange | null) => void;
+  /** Durum geçmişinin başlangıcı: yakınlaştırma/kaydırma buraya kadar gidebilir. */
+  dayFrom: number | null;
+}) {
   const history = useQuery({
     queryKey: ["telemetry", machineId, tag],
     queryFn: () => {
@@ -254,6 +292,28 @@ function ProcessTagChart({ machineId, tag, unit, colorIndex, liveValue, liveTs }
     },
     staleTime: Infinity,
   });
+
+  // Seçilen pencerenin ayrıntılı verisi (tekerlekle yakınlaştırırken her adımda değil, durunca çekilir).
+  // Kenarlardan biraz taşırılır ki çizgi kenara kadar uzansın.
+  const fetchView = useDebounced(view, 300);
+  const detail = useQuery({
+    queryKey: ["telemetry", machineId, tag, fetchView?.from, fetchView?.to],
+    enabled: fetchView !== null,
+    queryFn: () => {
+      const pad = (fetchView!.to - fetchView!.from) * 0.02;
+      const q = new URLSearchParams({
+        machine_id: String(machineId),
+        tags: tag,
+        from: new Date(fetchView!.from - pad).toISOString(),
+        to: new Date(Math.min(Date.now(), fetchView!.to + pad)).toISOString(),
+        max_points: "720",
+      });
+      return api<TelemetryResponse>(`/api/telemetry?${q}`);
+    },
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+  });
+
   const liveRef = useRef<TelemetryPoint[]>([]);
   const [, bump] = useState(0);
   useEffect(() => {
@@ -267,25 +327,46 @@ function ProcessTagChart({ machineId, tag, unit, colorIndex, liveValue, liveTs }
     bump((x) => x + 1);
   }, [liveValue, liveTs]);
 
-  const points = useMemo(() => {
-    const hist = (history.data?.series[tag] ?? []).map((p) => ({ t: new Date(p.ts).getTime(), avg: p.avg, min: p.min, max: p.max }));
+  const toPoints = (r: TelemetryResponse | undefined) => (r?.series[tag] ?? []).map((p) => ({ t: new Date(p.ts).getTime(), avg: p.avg, min: p.min, max: p.max }));
+  const coarse = useMemo(() => {
+    const hist = toPoints(history.data);
     const lastHist = hist.length ? hist[hist.length - 1]!.t : 0;
     return [...hist, ...liveRef.current.filter((p) => p.t > lastHist)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.data, tag, liveRef.current.length]);
+  const points = useMemo(() => {
+    if (!view || !detail.data) return coarse;
+    // Ayrıntılı veri kendi aralığında kaba verinin yerine geçer; dışında (kaydırırken yeni veri gelene kadar) kaba veri
+    const fine = toPoints(detail.data);
+    if (!fine.length) return coarse;
+    const a = fine[0]!.t;
+    const b = fine[fine.length - 1]!.t;
+    return [...coarse.filter((p) => p.t < a), ...fine, ...coarse.filter((p) => p.t > b)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coarse, detail.data, view !== null, tag]);
+
+  const now = Date.now();
+  const base = { from: now - 3_600_000, to: now };
+  const zoom = useTimeZoom({ base, bounds: { from: Math.min(dayFrom ?? base.from, base.from), to: now }, view, onViewChange });
+  const hhmm = (v: number) => time(new Date(v).toISOString());
 
   return (
     <ChartCard<TelemetryType>
       id={`tel-${tag}`}
       title={tag}
-      subtitle={`Son 1 saat${unit ? ` · ${unit}` : ""} · canlı`}
+      subtitle={
+        zoom.zoomed
+          ? `${hhmm(zoom.start)}–${hhmm(zoom.end)}${unit ? ` · ${unit}` : ""} · canlı duraklatıldı${detail.isFetching ? " · yükleniyor…" : ""}`
+          : `Son 1 saat${unit ? ` · ${unit}` : ""} · canlı · yakınlaştırmak için sürükleyin`
+      }
       types={TELEMETRY_TYPES}
       defaultType="line"
       loading={history.isLoading}
-      error={history.error}
+      error={history.error ?? detail.error}
       empty={points.length === 0}
+      actions={zoom.zoomed ? <ZoomReset zoom={zoom} /> : undefined}
     >
-      {(t) => <TelemetryChart points={points} type={t} unit={unit} colorIndex={colorIndex} />}
+      {(t) => <TelemetryChart points={points} type={t} unit={unit} colorIndex={colorIndex} zoom={zoom} />}
     </ChartCard>
   );
 }
