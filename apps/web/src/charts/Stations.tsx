@@ -22,15 +22,21 @@ const BAR = "color-mix(in oklab, var(--series-1) 40%, var(--surface))";
 const BAR_BOTTLENECK = "var(--series-1)";
 
 const stationLabel = (n: number) => `${n}. istasyon`;
+/** API'nin çevrimi hesapladığı en az parça (altında "az parça") */
+const MIN_PARTS = 5;
+const cycleText = (s: StationsResponse["stations"][number], parts: number) =>
+  s.cycle_seconds !== null ? `${num(s.cycle_seconds, 1)} sn/parça` : s.run_seconds > 0 && parts < MIN_PARTS ? "az parça" : null;
 
-export function StationsChart({ data, type, pollMs }: { data: StationsResponse; type: StationsType; pollMs: number }) {
+export function StationsChart({ data, type }: { data: StationsResponse; type: StationsType }) {
   if (type === "strip") return <StationsStrip data={data} />;
 
   const rows = data.stations.map((s) => ({ ...s, name: stationLabel(s.station), ratio: s.run_ratio ?? 0 }));
+  // En yavaş istasyonun çevrimi: diğerleri her parçada aradaki farkı bekleyerek geçirir
+  const slowest = Math.max(0, ...data.stations.map((s) => s.cycle_seconds ?? 0));
   return (
     <>
       <ResponsiveContainer width="100%" height={Math.max(120, rows.length * 34 + 40)}>
-        <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 120, bottom: 4, left: 4 }} barCategoryGap={6}>
+        <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 230, bottom: 4, left: 4 }} barCategoryGap={6}>
           <CartesianGrid {...gridProps} vertical horizontal={false} />
           <XAxis type="number" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={pctTick} {...axisProps} />
           <YAxis type="category" dataKey="name" width={90} {...axisProps} axisLine={false} />
@@ -44,7 +50,12 @@ export function StationsChart({ data, type, pollMs }: { data: StationsResponse; 
                   title={`${r.name}${r.station === data.bottleneck_station ? " · darboğaz adayı" : ""}`}
                   rows={[
                     { color: r.station === data.bottleneck_station ? BAR_BOTTLENECK : BAR, label: "Çalışma oranı", value: pct(r.run_ratio) },
-                    { label: "Çalışma süresi (yaklaşık)", value: duration(Math.round((r.run_ratio ?? 0) * r.samples * pollMs / 1000)) },
+                    { label: "Çevrim (parça başına)", value: cycleText(r, data.parts) ?? "—" },
+                    ...(r.cycle_seconds !== null && slowest - r.cycle_seconds >= 0.05
+                      ? [{ label: "En yavaşa göre bekleme", value: `${num(slowest - r.cycle_seconds, 1)} sn/parça` }]
+                      : []),
+                    { label: "Çalışma süresi", value: duration(Math.round(r.run_seconds)) },
+                    { label: "Çıkan parça", value: num(data.parts) },
                     { label: "Tag", value: r.tag },
                   ]}
                 />
@@ -63,7 +74,8 @@ export function StationsChart({ data, type, pollMs }: { data: StationsResponse; 
                 const s = rows.find((r) => r.station === v);
                 if (!s) return "";
                 if (s.run_ratio === null) return "veri yok";
-                return `${pct(s.run_ratio)}${s.station === data.bottleneck_station ? " · darboğaz adayı" : ""}`;
+                const c = cycleText(s, data.parts);
+                return `${pct(s.run_ratio)}${c ? ` · ${c}` : ""}${s.station === data.bottleneck_station ? " · darboğaz adayı" : ""}`;
               }}
             />
           </Bar>
@@ -71,6 +83,7 @@ export function StationsChart({ data, type, pollMs }: { data: StationsResponse; 
       </ResponsiveContainer>
       <p className="px-3 pt-1 text-[12px] text-muted">
         Seri hatta en yavaş istasyon en uzun çalışır, diğerleri onu bekler. En yüksek çalışma oranı darboğaz adayıdır.
+        Çevrim: istasyonun çalıştığı toplam süre ÷ dönemde çıkan parça ({num(data.parts)}); tamponsuz seri hat varsayılır.
       </p>
     </>
   );
@@ -146,7 +159,7 @@ function StationsStrip({ data }: { data: StationsResponse }) {
   );
 }
 
-export function StationsTable({ data, pollMs }: { data: StationsResponse; pollMs: number }) {
+export function StationsTable({ data }: { data: StationsResponse }) {
   return (
     <Table>
       <thead>
@@ -154,7 +167,8 @@ export function StationsTable({ data, pollMs }: { data: StationsResponse; pollMs
           <th>İstasyon</th>
           <th>Tag</th>
           <th className="text-right">Çalışma oranı</th>
-          <th className="text-right">Çalışma süresi (yaklaşık)</th>
+          <th className="text-right">Çevrim (sn/parça)</th>
+          <th className="text-right">Çalışma süresi</th>
           <th className="text-right">Örnek</th>
         </tr>
       </thead>
@@ -166,7 +180,8 @@ export function StationsTable({ data, pollMs }: { data: StationsResponse; pollMs
             </td>
             <td className="font-mono text-[12px]">{s.tag}</td>
             <td className="text-right">{s.run_ratio === null ? "veri yok" : pct(s.run_ratio)}</td>
-            <td className="text-right">{duration(Math.round((s.run_ratio ?? 0) * s.samples * pollMs / 1000))}</td>
+            <td className="text-right">{s.cycle_seconds !== null ? num(s.cycle_seconds, 1) : (cycleText(s, data.parts) ?? "—")}</td>
+            <td className="text-right">{duration(Math.round(s.run_seconds))}</td>
             <td className="text-right">{num(s.samples)}</td>
           </tr>
         ))}

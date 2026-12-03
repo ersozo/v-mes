@@ -27,6 +27,8 @@ from mes_api.plc import TagDefinition
 router = APIRouter(prefix="/api", tags=["reports"], dependencies=[Depends(any_user)])
 
 ScopeT = Literal["plant", "site", "area", "line", "machine"]
+# İstasyon çevrimi bu sayıdan az parçada hesaplanmaz
+STATION_MIN_PARTS = 5
 GroupBy = Literal["none", "hour", "shift", "day", "week"]
 MAX_PERIODS = 1000
 
@@ -321,14 +323,18 @@ def telemetry(machine_id: int, tags: str = Query(description="virgülle ayrılm�
 def stations(machine_id: int, from_: str | None = Query(default=None, alias="from"), to: str | None = None,
              preset: str | None = None, max_buckets: int = Query(default=96, ge=10, le=500),
              conn: pymssql.Connection = Depends(get_db)) -> dict:
-    """Seri istasyonlu makinede istasyon başına çalışma oranı ve zaman kovaları.
+    """Seri istasyonlu makinede istasyon başına çalışma oranı, parça başına çevrim süresi ve zaman kovaları.
 
     Telemetri her okuma döngüsünde (değişmese de) yazıldığından, koşu bitinin 1 olduğu örneklerin
     oranı istasyonun çalıştığı sürenin oranıdır. En yüksek oranlı istasyon darboğaz adayıdır:
     seri hatta en yavaş istasyon en uzun çalışır, diğerleri onu bekler.
+
+    İstasyon çevrimi = koşu bitinin 1 olduğu toplam süre ÷ dönemde çıkan parça (tamponsuz seri hatta her parça her
+    istasyondan bir kez geçer). Darbe saymak yerine parçaya bölünür: darboğazda bit parçalar arasında hiç düşmeyebilir,
+    kısa düşüşler de örneklemede kaçar; ikisinde de darbeler birleşip çevrimi şişirirdi.
     """
     row = fetch_one(conn, """
-        SELECT m.id, c.tags_json FROM dbo.machines m
+        SELECT m.id, c.tags_json, c.poll_ms FROM dbo.machines m
         LEFT JOIN dbo.machine_plc_configs c ON c.machine_id = m.id WHERE m.id = %s""", (machine_id,))
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Makine bulunamadı")
@@ -343,39 +349,56 @@ def stations(machine_id: int, from_: str | None = Query(default=None, alias="fro
     span = max(1, int((end - start).total_seconds()))
     bucket = max(1, -(-span // max_buckets))
     if not station_tags:
-        return {"window": window, "bucket_seconds": bucket, "stations": [], "bottleneck_station": None}
+        return {"window": window, "bucket_seconds": bucket, "stations": [], "bottleneck_station": None, "parts": 0}
 
     names = [n for _, n in station_tags]
     placeholders = ", ".join(["%s"] * len(names))
+    # Tek taramada kova başına örnek sayıları ve koşu süresi. Koşu süresi: 1 olan her örnek bir sonraki örneğe kadar
+    # sürer; okuma döngüsünden çok uzun boşluklar (edge/bağlantı kesintisi) bilinmeyen durumdur, sayılmaz.
+    gap_ms = max(5 * (row["poll_ms"] or 1000), 5000)
     rows = fetch_all(conn, f"""
         SELECT tag_name,
                DATEADD(second, (DATEDIFF_BIG(second, %s, ts) / %s) * %s, %s) AS bucket_ts,
-               SUM(CASE WHEN value <> 0 THEN 1 ELSE 0 END) AS run_n, COUNT(*) AS n
-        FROM dbo.machine_telemetry
-        WHERE machine_id = %s AND tag_name IN ({placeholders}) AND ts >= %s AND ts < %s
+               SUM(CASE WHEN value <> 0 THEN 1 ELSE 0 END) AS run_n, COUNT(*) AS n,
+               SUM(CASE WHEN value <> 0 AND dur <= %s THEN dur ELSE 0 END) AS run_ms
+        FROM (
+            SELECT tag_name, ts, value, DATEDIFF_BIG(millisecond, ts, LEAD(ts) OVER (PARTITION BY tag_name ORDER BY ts)) AS dur
+            FROM dbo.machine_telemetry
+            WHERE machine_id = %s AND tag_name IN ({placeholders}) AND ts >= %s AND ts < %s
+        ) x
         GROUP BY tag_name, DATEADD(second, (DATEDIFF_BIG(second, %s, ts) / %s) * %s, %s)
         ORDER BY tag_name, bucket_ts""",
-        (start, bucket, bucket, start, machine_id, *names, start, end, start, bucket, bucket, start))
+        (start, bucket, bucket, start, gap_ms, machine_id, *names, start, end, start, bucket, bucket, start))
     by_tag: dict[str, list[dict]] = defaultdict(list)
+    run_ms: dict[str, int] = defaultdict(int)
     for r in rows:
         by_tag[r["tag_name"]].append(r)
+        run_ms[r["tag_name"]] += r["run_ms"] or 0
+    parts = int(fetch_one(conn, """
+        SELECT COALESCE(SUM(delta), 0) AS n FROM dbo.counter_deltas_1m
+        WHERE machine_id = %s AND role = 'total_count' AND bucket_ts >= %s AND bucket_ts < %s""",
+        (machine_id, start, end))["n"])
 
     out = []
     for station, name in station_tags:
         buckets = by_tag.get(name, [])
         run_n = sum(b["run_n"] for b in buckets)
         n = sum(b["n"] for b in buckets)
+        run_seconds = (run_ms.get(name) or 0) / 1000
         out.append({
             "station": station,
             "tag": name,
             "run_ratio": run_n / n if n else None,
             "samples": n,
+            "run_seconds": run_seconds,
+            # Çok az parçada (ör. vardiya yeni başladı) dönem kenarındaki yarım parçalar sonucu bozar
+            "cycle_seconds": run_seconds / parts if parts >= STATION_MIN_PARTS and run_seconds > 0 else None,
             "buckets": [{"ts": iso(b["bucket_ts"]), "run_ratio": b["run_n"] / b["n"], "samples": b["n"]} for b in buckets],
         })
     # Tek istasyonda ya da hiç çalışma yokken "darboğaz" anlamsız
     measured = [s for s in out if s["run_ratio"]]
     bottleneck = max(measured, key=lambda s: s["run_ratio"])["station"] if len(measured) >= 2 else None
-    return {"window": window, "bucket_seconds": bucket, "stations": out, "bottleneck_station": bottleneck}
+    return {"window": window, "bucket_seconds": bucket, "stations": out, "bottleneck_station": bottleneck, "parts": parts}
 
 
 # --- Canlı vardiya özeti (operatör ekranı / canlı panel) --------------------------------------

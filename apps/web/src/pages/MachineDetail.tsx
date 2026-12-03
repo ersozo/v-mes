@@ -96,7 +96,7 @@ export function MachineDetailPage() {
         </Card>
 
         <div className="space-y-4 lg:col-span-2">
-          {stationsBeside && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} className="h-full" />}
+          {stationsBeside && <StationsCard machineId={id} className="h-full" />}
           {processTags.map((t, i) => (
             <ProcessTagChart
               key={t.name}
@@ -124,7 +124,7 @@ export function MachineDetailPage() {
         </ChartCard>
       </div>
 
-      {hasStations && !stationsBeside && <StationsCard machineId={id} pollMs={m.plc?.poll_ms ?? 1000} className="mt-4" />}
+      {hasStations && !stationsBeside && <StationsCard machineId={id} className="mt-4" />}
 
       <Card className="mt-4 p-4">
         <h3 className="mb-2 font-semibold">Son duruşlar</h3>
@@ -225,7 +225,7 @@ const STATION_PRESETS = [
 type StationPreset = (typeof STATION_PRESETS)[number]["value"];
 
 /** Seri istasyonlu makinede istasyon başına çalışma oranı (darboğaz analizi). */
-function StationsCard({ machineId, pollMs, className }: { machineId: number; pollMs: number; className?: string }) {
+function StationsCard({ machineId, className }: { machineId: number; className?: string }) {
   const [preset, setPreset] = useState<StationPreset>("today");
   const stations = useQuery({
     queryKey: ["stations", machineId, preset],
@@ -245,9 +245,9 @@ function StationsCard({ machineId, pollMs, className }: { machineId: number; pol
       loading={stations.isLoading}
       error={stations.error}
       empty={!stations.data?.stations.some((s) => s.samples > 0)}
-      table={() => stations.data && <StationsTable data={stations.data} pollMs={pollMs} />}
+      table={() => stations.data && <StationsTable data={stations.data} />}
     >
-      {(t) => stations.data && <StationsChart data={stations.data} type={t} pollMs={pollMs} />}
+      {(t) => stations.data && <StationsChart data={stations.data} type={t} />}
     </ChartCard>
   );
 }

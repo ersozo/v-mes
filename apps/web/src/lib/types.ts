@@ -272,8 +272,20 @@ export interface TelemetryResponse {
 export interface StationsResponse {
   window: Pick<Window, "from" | "to" | "label">;
   bucket_seconds: number;
-  stations: { station: number; tag: string; run_ratio: number | null; samples: number; buckets: { ts: string; run_ratio: number; samples: number }[] }[];
+  stations: {
+    station: number;
+    tag: string;
+    run_ratio: number | null;
+    samples: number;
+    /** Koşu bitinin 1 olduğu toplam süre (sn) */
+    run_seconds: number;
+    /** Parça başına çalışma süresi = run_seconds ÷ parts; çok az parçada null */
+    cycle_seconds: number | null;
+    buckets: { ts: string; run_ratio: number; samples: number }[];
+  }[];
   bottleneck_station: number | null;
+  /** Dönemde makineden çıkan parça (total_count) */
+  parts: number;
 }
 
 export interface LiveOee {

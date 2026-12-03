@@ -248,6 +248,43 @@ def test_stations_run_ratio_and_bottleneck(client, admin, users, db):
     assert client.get("/api/reports/stations?machine_id=999999&preset=today", headers=users["viewer"]).status_code == 404
 
 
+def test_station_cycle_seconds(client, admin, users, db):
+    """İstasyon çevrimi = koşu süresi ÷ parça; biti hiç düşmeyen darboğazda da doğru, kesinti sayılmaz."""
+    tags = [{"name": "total_count", "address": "DB200,WORD956", "role": "total_count"},
+            {"name": "ist1_kosu", "address": "DB200,X892.2", "role": "process", "station": 1, "station_signal": "running"},
+            {"name": "ist2_kosu", "address": "DB200,X902.2", "role": "process", "station": 2, "station_signal": "running"},
+            {"name": "ist3_kosu", "address": "DB200,X912.2", "role": "process", "station": 3, "station_signal": "running"}]
+    m = make_line_and_machine(client, admin, plc={"host": "10.0.0.5", "port": 102, "rack": 0, "slot": 1, "poll_ms": 1000, "tags": tags})
+    # 05:00–05:10, saniyede bir örnek, 30 sn'de bir parça (20 parça):
+    # 1. istasyon her parçanın ilk 18 sn'si, 2. istasyon hiç durmadan (darboğaz, bit düşmez), 3. istasyon ilk 6 sn'si.
+    # 3. istasyonun 300–359. saniyeleri kayıp (edge kesintisi): o aralıktaki 12 sn koşu bilinmez, sayılmaz.
+    rows = []
+    for i in range(600):
+        k = i % 30
+        rows += [(m["id"], "ist1_kosu", i, 1.0 if k < 18 else 0.0), (m["id"], "ist2_kosu", i, 1.0)]
+        if not 300 <= i < 360:
+            rows.append((m["id"], "ist3_kosu", i, 1.0 if k < 6 else 0.0))
+    with db.cursor() as cur:
+        cur.executemany("INSERT INTO dbo.machine_telemetry (machine_id, tag_name, ts, value) VALUES (%s, %s, DATEADD(second, %s, '2026-10-12T05:00:00'), %s)", rows)
+        cur.executemany("INSERT INTO dbo.counter_deltas_1m (machine_id, bucket_ts, role, delta) VALUES (%s, DATEADD(minute, %s, '2026-10-12T05:00:00'), 'total_count', 2)",
+                        [(m["id"], i) for i in range(10)])
+    db.commit()
+
+    body = client.get(f"/api/reports/stations?machine_id={m['id']}&from=2026-10-12T05:00:00Z&to=2026-10-12T05:10:00Z",
+                      headers=users["viewer"]).json()
+    st = {s["station"]: s for s in body["stations"]}
+    assert body["parts"] == 20 and body["bottleneck_station"] == 2
+    assert st[1]["run_seconds"] == pytest.approx(360) and st[1]["cycle_seconds"] == pytest.approx(18)
+    # Son örneğin süresi bilinmez (sonraki örnek yok): 599 sn
+    assert st[2]["cycle_seconds"] == pytest.approx(29.95)
+    assert st[3]["run_seconds"] == pytest.approx(108) and st[3]["cycle_seconds"] == pytest.approx(5.4)
+
+    # Çok az parça: çevrim hesaplanmaz
+    short = client.get(f"/api/reports/stations?machine_id={m['id']}&from=2026-10-12T05:00:00Z&to=2026-10-12T05:01:00Z",
+                       headers=users["viewer"]).json()
+    assert short["parts"] == 2 and all(s["cycle_seconds"] is None for s in short["stations"])
+
+
 def test_live_machine_filter(client, admin, users, isolated_shift):
     """Canlı panelde seçilen birimler: özet yalnızca seçili makinelerden, seçimi olmayan fabrika listede yok."""
     v = users["viewer"]
