@@ -225,10 +225,48 @@ for (const a of ALARM_TAGS) {{
     return prep, skip, field_
 
 
+COUNTER_ROLES = frozenset({"total_count", "scrap_count"})
+
+
+def lreal_tags(machine: MachineSpec) -> list[dict]:
+    """LREAL tag'leri: sürücü 8 baytlık dizi verir, normalize fonksiyonu sayıya çevirir. Sayaçlar yuvarlanır."""
+    return [
+        {"name": t.name, "round": t.role in COUNTER_ROLES}
+        for t in machine.tags
+        if parse_s7_address(t.address).type == "LREAL"
+    ]
+
+
+def lreal_js(lreal_tags: list[dict]) -> str:
+    """``payload`` içindeki LREAL bayt dizilerini (big-endian IEEE 754 double) sayıya çeviren JS parçası.
+
+    8 geçerli bayt gelmezse ya da sonuç sonlu değilse değer silinir (okunamadı sayılır). Sayaç rollerinde değer en
+    yakın tam sayıya yuvarlanır (ingestion tam sayı bekler; LREAL 2^53'e kadar tam sayıları kayıpsız tutar).
+    Çözülmüş kopya ``msg.payload``'a yazılır; sonraki kod değişmez. LREAL'i olmayan makinelerde boş döner, böylece
+    akışları (ve dağıtım farkı) değişmez. Test sekmesi (plc_test) de aynı parçayı kullanır.
+    """
+    if not lreal_tags:
+        return ""
+    return f"""const LREAL_TAGS = {_js(lreal_tags)};
+const payload = Object.assign({{}}, msg.payload || {{}});
+for (const t of LREAL_TAGS) {{
+    const b = payload[t.name];
+    let v;
+    if (Array.isArray(b) && b.length === 8 && b.every((x) => Number.isInteger(x) && x >= 0 && x <= 255)) {{
+        v = new DataView(Uint8Array.from(b).buffer).getFloat64(0, false);
+        if (t.round) v = Math.round(v);
+    }}
+    if (typeof v === "number" && Number.isFinite(v)) payload[t.name] = v;
+    else delete payload[t.name];
+}}
+msg.payload = payload;
+"""
+
+
 def _normalize_func(machine: MachineSpec, topic: str, status_topic: str) -> str:
     prep, skip, field_ = _alarm_js(_alarm_tags(machine))
     return f"""// Otomatik üretildi — elle düzenlemeyin (MES akış üreticisi).
-{prep}const tags = {{}};
+{lreal_js(lreal_tags(machine))}{prep}const tags = {{}};
 for (const [k, v] of Object.entries(msg.payload || {{}})) {{
 {skip}    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") tags[k] = v;
 }}
@@ -287,7 +325,8 @@ def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec) -> dict:
         "busaddr": "2",
         "cycletime": str(m.poll_ms),
         "timeout": str(max(1500, min(m.poll_ms, 10000))),
-        "vartable": [{"addr": t.address, "name": t.name} for t in m.tags],
+        # LREAL sürücüde yok: 8 baytlık BYTE dizisi okunur, normalize fonksiyonunda çözülür
+        "vartable": [{"addr": parse_s7_address(t.address).driver_address(), "name": t.name} for t in m.tags],
     }
 
 

@@ -77,7 +77,7 @@ FROM (VALUES
         {"name":"alarms","address":"DB1,WORD24.4","role":"alarm_bits"}
     ]'),
     ('cnc-02', 10202, N'[
-        {"name":"total_count","address":"DB1,DINT0","role":"total_count","unit":"pcs"},
+        {"name":"total_count","address":"DB1,LREAL32","role":"total_count","unit":"pcs"},
         {"name":"running","address":"DB1,X8.0","role":"running"},
         {"name":"spindle_temp","address":"DB1,REAL12","role":"process","unit":"°C"},
         {"name":"spindle_load","address":"DB1,REAL16","role":"process","unit":"%"}
@@ -202,6 +202,12 @@ UPDATE c SET tags_json = JSON_MODIFY(c.tags_json, 'append $',
     JSON_QUERY(N'{"name":"alarms","address":"DB1,WORD24.4","role":"alarm_bits"}'))
 FROM dbo.machine_plc_configs c JOIN dbo.machines m ON m.id = c.machine_id
 WHERE m.code = 'cnc-01' AND c.tags_json NOT LIKE '%alarm_bits%';
+
+-- LReal sayaç: cnc-02 toplam adedi simülatörün LReal kopyasından okur (DB1,LREAL32); önceden kurulmuş
+-- geliştirme veritabanlarında da güncellenir
+UPDATE c SET tags_json = REPLACE(c.tags_json, N'"address":"DB1,DINT0","role":"total_count"', N'"address":"DB1,LREAL32","role":"total_count"')
+FROM dbo.machine_plc_configs c JOIN dbo.machines m ON m.id = c.machine_id
+WHERE m.code = 'cnc-02' AND c.tags_json LIKE N'%"address":"DB1,DINT0","role":"total_count"%';
 
 -- cnc-01 kod listesi (simülatördeki STOP_ALARMS / WARNING_ALARM ile aynı; WinCC alarm ID'si gibi):
 --   tetik biti 8 → DBX24.0, 9 → DBX24.1, 10 → DBX24.2 (duruş alarmları), 16 → DBX27.0 (uyarı)

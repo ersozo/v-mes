@@ -148,3 +148,15 @@ def test_regular_deploy_removes_leftover_test_tab():
     """Yarıda kalan test sekmesi yönetilen (mes-) bir sekmedir: normal dağıtım onu siler."""
     leftover = plc_test.build_test_flow("mes-test-1-abc", MACHINE)
     assert "mes-test-1-abc" in diff_managed(USER_TAB + leftover, []).removed_tabs
+
+
+def test_test_flow_decodes_lreal_like_the_normal_flow():
+    m = MachineSpec(**{**MACHINE.__dict__, "tags": (TagSpec("total_count", "DB300,LREAL16", "total_count"),)})
+    nodes = plc_test.build_test_flow("mes-test-1-abc", m)
+    ep = next(n for n in nodes if n["type"] == "s7 endpoint")
+    assert ep["vartable"] == [{"addr": "DB300,BYTE16.8", "name": "total_count"}]
+    store = next(n for n in nodes if n.get("name") == "değerler")["func"]
+    assert 'const LREAL_TAGS = [{"name": "total_count", "round": true}];' in store
+    assert store.endswith("flow.set('values', msg.payload);\nreturn null;")
+    plain = next(n for n in plc_test.build_test_flow("mes-test-1-abc", MACHINE) if n.get("name") == "değerler")["func"]
+    assert plain == "flow.set('values', msg.payload);\nreturn null;"

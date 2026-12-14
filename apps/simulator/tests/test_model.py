@@ -80,6 +80,7 @@ def test_db_layout_matches_seed():
     assert util.get_bool(db, 8, 0) is True
     assert util.get_int(db, 10) == 1
     assert util.get_real(db, 12) == 42.5
+    assert util.get_lreal(db, 32) == 123456.0
 
 
 def test_process_signal_respects_min_value():

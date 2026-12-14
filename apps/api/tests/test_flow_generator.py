@@ -190,3 +190,35 @@ def test_alarm_tags_are_decoded_into_alarms_field_only_when_present():
     assert 'const ALARM_TAGS = [{"name": "alarms_general", "db": 10, "offset": 0}, {"name": "alarm_word1", "db": 10, "offset": 64}];' in func
     assert "if (ALARM_TAGS.some((a) => a.name === k)) continue;" in func
     assert "if (alarms) out[0].payload.alarms = alarms;" in func
+
+
+LREAL_MACHINE = MachineSpec(
+    code="olma-2", name="Olma 2", edge="edge-01", host="10.0.0.6", port=102, rack=0, slot=1, poll_ms=1000,
+    tags=(TagSpec("total_count", "DB300,LREAL16", "total_count"),
+          TagSpec("hurda", "DB300,LREAL24", "scrap_count"),
+          TagSpec("basinc", "DB300,LREAL32", "process"),
+          TagSpec("running", "DB300,X0.0", "running")),
+)
+
+
+def test_lreal_is_read_as_byte_array():
+    nodes = build_managed_flows([line(1, LREAL_MACHINE)], "edge-01")
+    vartable = {v["name"]: v["addr"] for v in by_type(nodes, "s7 endpoint")[0]["vartable"]}
+    # node-red-contrib-s7'de LREAL yok: aynı 8 bayt BYTE dizisi olarak okunur; diğer tipler değişmez
+    assert vartable == {"total_count": "DB300,BYTE16.8", "hurda": "DB300,BYTE24.8", "basinc": "DB300,BYTE32.8",
+                        "running": "DB300,X0.0"}
+
+
+def test_lreal_decoded_in_normalize_and_counters_rounded():
+    func = _normalize(LREAL_MACHINE)
+    assert ('const LREAL_TAGS = [{"name": "total_count", "round": true}, {"name": "hurda", "round": true}, '
+            '{"name": "basinc", "round": false}];') in func
+    assert "getFloat64(0, false)" in func            # Siemens: big-endian
+    assert "msg.payload = payload;" in func
+    # Çözme, tag filtresinden önce çalışır (dizi değerler filtrede atılırdı)
+    assert func.index("LREAL_TAGS") < func.index("const tags = {};")
+
+
+def test_machines_without_lreal_keep_identical_flow():
+    plain = _normalize(machine("cnc-01"))
+    assert "LREAL" not in plain and "const payload" not in plain

@@ -32,11 +32,11 @@ _TYPE_MAP: dict[str, str | None] = {
     "dint": "DINT",
     "dword": "DWORD", "udint": "DWORD",
     "real": "REAL",
+    "lreal": "LREAL",   # akışta 8 baytlık dizi olarak okunup çözülür (flows/generator.py)
 }
 _UNSUPPORTED: dict[str, str] = {
     "sint": "8 bit işaretli tamsayı desteklenmiyor",
     "lint": "64 bit tamsayı desteklenmiyor", "ulint": "64 bit tamsayı desteklenmiyor", "lword": "64 bit desteklenmiyor",
-    "lreal": "LReal (64 bit) desteklenmiyor",
     "char": "metin desteklenmiyor", "wchar": "metin desteklenmiyor",
     "time": "Time desteklenmiyor", "date": "Date desteklenmiyor", "tod": "Time_Of_Day desteklenmiyor",
     "time_of_day": "Time_Of_Day desteklenmiyor", "dtl": "DTL desteklenmiyor", "date_and_time": "Date_And_Time desteklenmiyor",
@@ -81,12 +81,16 @@ def suggest_name(path: str) -> str:
     return s[:64].rstrip("_")
 
 
+# Sayaç rollerine uygun tipler (plc.py _ROLE_TYPES ile aynı); LReal sayaçlar sahada yaygın
+_COUNTER_TYPES = ("WORD", "DWORD", "DINT", "LREAL")
+
+
 def _suggest_role(name: str, s7_type: str | None) -> str:
     n = name.lower()
     # Hurda önce: "HurdaAdet" hem "hurda" hem "adet" içerir
-    if s7_type in ("WORD", "DWORD", "DINT") and re.search(r"hurda|fire|scrap|reject|(^|[_.])nok([_.]|$)|red_?adet|ret_?adet", n):
+    if s7_type in _COUNTER_TYPES and re.search(r"hurda|fire|scrap|reject|(^|[_.])nok([_.]|$)|red_?adet|ret_?adet", n):
         return "scrap_count_candidate"
-    if s7_type in ("WORD", "DWORD", "DINT") and re.search(r"sayac|sayici|counter|count|adet|toplam", n):
+    if s7_type in _COUNTER_TYPES and re.search(r"sayac|sayici|counter|count|adet|toplam", n):
         return "total_count_candidate"
     if s7_type == "X" and re.search(r"kosu|calis|run|auto|otomatik", n):
         return "running_candidate"

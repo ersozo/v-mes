@@ -24,12 +24,19 @@ describe("S7 adres çözümleme", () => {
     expect(parseS7Address(input)).toEqual({ ok: true, value: expected });
   });
 
-  it.each(["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LREAL0", ""])(
+  it.each(["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LINT0", ""])(
     "reddeder: %s",
     (input) => {
       expect(parseS7Address(input).ok).toBe(false);
     },
   );
+
+  it("LREAL: 8 bayt, kısa yazım LR", () => {
+    const r = parseS7Address("db300,lr16");
+    expect(r).toEqual({ ok: true, value: { db: 300, type: "LREAL", offset: 16 } });
+    expect(r.ok && formatS7Address(r.value)).toBe("DB300,LREAL16");
+    expect(r.ok && addressByteRange(r.value)).toEqual([16, 24]);
+  });
 
   it("kanonik biçime çevirir", () => {
     const r = parseS7Address("db3,dw20");

@@ -192,3 +192,15 @@ def test_word_arrays_become_alarm_bit_tags():
     assert not by["Cok"]["supported"] and "300" not in (by["Cok"]["address"] or "")
     assert not by["Iki"]["supported"]
     assert not by["Bitler"]["supported"] and "ayrı satırlar" in by["Bitler"]["note"]
+
+
+def test_lreal_rows_are_imported_and_counters_suggested():
+    rows = [["UretimSayaci", "LReal", "16.0"], ["HurdaAdet", "LReal", "24.0"], ["Basinc", "LReal", "32.0"],
+            ["Uzun", "LInt", "40.0"]]
+    by = {x["path"]: x for x in parse_rows(rows, db_number=300)["rows"]}
+    assert by["UretimSayaci"]["address"] == "DB300,LREAL16"
+    assert by["UretimSayaci"]["suggested_role"] == "total_count_candidate"
+    assert by["HurdaAdet"]["suggested_role"] == "scrap_count_candidate"
+    assert by["Basinc"]["address"] == "DB300,LREAL32" and by["Basinc"]["suggested_role"] == "process"
+    assert by["Uzun"]["address"] is None
+    TagDefinition(name="uretim_sayaci", address=by["UretimSayaci"]["address"], role="total_count")

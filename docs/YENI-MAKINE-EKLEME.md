@@ -50,7 +50,7 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 
 - [ ] **PUT/GET erişimi açık:** CPU özellikleri → *Protection & Security* → *Connection mechanisms* → **"Permit access with PUT/GET communication from remote partner"**.
 - [ ] **Okunacak DB optimize edilmemiş:** DB özellikleri → *Attributes* → **"Optimized block access" kapalı**. DB editöründe **"Offset" sütunu görünüyorsa** DB optimize edilmemiştir.
-- [ ] **Sayaçlar uygun tipte:** üretim/hurda sayaçları **DInt, UDInt, DWord, Word veya UInt** olmalı. Int (işaretli 16 bit) taşınca negatife düşer ve sıfırlanmadan ayırt edilemez. 16 bit sayaçların 65.535 → 0 taşması sistemde kayıpsız hesaplanır.
+- [ ] **Sayaçlar uygun tipte:** üretim/hurda sayaçları **DInt, UDInt, DWord, Word, UInt veya LReal** olmalı. Int (işaretli 16 bit) taşınca negatife düşer ve sıfırlanmadan ayırt edilemez. 16 bit sayaçların 65.535 → 0 taşması sistemde kayıpsız hesaplanır. LReal sayaç en yakın tam sayıya yuvarlanarak okunur. Real (32 bit) sayaç kabul edilmez: ~16,7 milyondan sonra +1 artışları kaybolur.
 
 > **Mevcut DB optimize edilmişse:** mevcut bloklara dokunmadan, yalnızca MES'in okuyacağı optimize edilmemiş ayrı bir DB (ör. `DB100 "MES_Interface"`) oluşturulup ilgili değerler PLC programında buraya kopyalanabilir. PLC'ye yükleme gerektirir; otomasyon ekibiyle planlayın.
 
@@ -132,7 +132,7 @@ Makine formu:
 
 1. **Dosya** seçin (TIA'dan yazdırılmış **PDF**, Excel veya CSV) ya da **DB editöründen yapıştır** ile kopyaladığınız satırları yapıştırın. DB numarası dosyada yoksa elle girin (PDF'te başlıktaki `[DB200]`'den okunur).
 2. **Satırları oku**: Excel/CSV/yapıştırmada sütunlar içeriğe göre tanınır (ad, veri tipi, `892.1` biçiminde ofset). PDF'te sütunlar tablo başlığından (*Name / Data type / Offset*; TIA dili İngilizce veya Almanca), struct hiyerarşisi addaki girintiden okunur. Struct/dizi elemanları ad öneki olur (`MakinaIstasyonData[2].kosuBiti` → `DB200,X902.2`). Bir PDF'te birden fazla DB varsa yalnızca ilki okunur.
-3. Okunmayan satırlar nedeniyle gösterilir (String, LReal, 64 bit, Time/DTL…). Tipi boş bırakılmış bit satırları Bool varsayılır ve **"doğrulayın"** notuyla işaretlenir.
+3. Okunmayan satırlar nedeniyle gösterilir (String, LInt/LWord gibi 64 bit tamsayılar, Time/DTL…). **LReal** okunur: adresi `DB300,LREAL16` biçimindedir (bkz. *LReal tag'leri*). Tipi boş bırakılmış bit satırları Bool varsayılır ve **"doğrulayın"** notuyla işaretlenir.
 4. Almak istediğiniz satırları seçin; gerekirse **tag adını** kısaltın (ör. `ist7_sayac`), **rol** ve **birim** atayın. *Sayaç adayı*, *çalışıyor adayı* etiketleri yalnızca öneridir.
    - Toplam sayaç, hurda sayacı, çalışıyor bit'i ve durum kodu rolleri **yalnızca bir** tag'e atanabilir.
    - **İstasyon** sütunu: dizi elemanındaki koşu bitleri (`MakinaIstasyonData[n].kosuBiti`) otomatik olarak *n* numarasıyla gelir. Bkz. aşağıdaki *İstasyon (darboğaz) analizi*.
@@ -145,6 +145,15 @@ Makine formu:
    | Okumaya izin vermedi | CPU'da "Permit access with PUT/GET" ve erişim koruması |
    | Geçersiz adres / DB bulunamadı | Adres DB boyutunda mı, DB numarası doğru mu, DB'de "Optimized block access" kapalı mı (ilk hatalı tag adıyla gösterilir) |
 7. **Kaydet**.
+
+### LReal tag'leri
+
+LReal (64 bit kayan nokta) Node-RED'in S7 sürücüsünde doğrudan yoktur. V-MES bunu kendisi çözer, HUBBOX'ta ek kurulum gerekmez:
+
+- Adres `DB300,LREAL16` (kısa yazım `DB300,LR16`). Kullanılabildiği roller: *Toplam sayaç*, *Hurda sayacı*, *Proses değeri*. LReal dizisi (`LREAL16.4`) desteklenmez.
+- Node-RED aynı 8 baytı bayt dizisi olarak okur (`DB300,BYTE16.8`) ve akıştaki fonksiyon sayıya çevirir. Sayaç rollerinde değer en yakın tam sayıya yuvarlanır (LReal 2⁵³'e kadar tam sayıları kayıpsız tutar).
+- **Bağlantıyı test et** de aynı çevirmeyi yapar; gösterilen değer MES'in kaydedeceği değerdir.
+- LReal sayacın taşma sınırı yoktur; değer geriye düşerse diğer sayaçlardaki kural geçerlidir (sıfıra yakınsa sıfırlama, değilse anomali).
 
 ### İstasyon (darboğaz) analizi
 

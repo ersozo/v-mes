@@ -10,6 +10,7 @@ DB1 düzeni (S7-1200/1500, optimize edilmemiş blok) — db/seed ile aynı:
     DBX20.0 … BOOL  istasyon koşu bitleri (yalnızca seri istasyonlu makinelerde; 1. istasyon 20.0, 9. istasyon 21.0)
     DBW24 … DBW30  Array[0..3] of WORD  alarm bitleri (WinCC discrete alarms gibi; tetik biti n → word n//16,
                    word içi bit n%16; Siemens word'ünde yüksek bayt önce: bit 8 = DBX24.0, bit 0 = DBX25.0)
+    DBD32  LREAL total_count'un LReal kopyası (sahadaki LReal sayaçlar gibi; dev seed'de cnc-02 bunu okur)
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 
 from snap7 import util
 
-DB_SIZE = 32
+DB_SIZE = 40
 OFFSET_TOTAL = 0
 OFFSET_SCRAP = 4
 OFFSET_RUNNING = 8
@@ -29,6 +30,7 @@ OFFSET_STATIONS = 20
 MAX_STATIONS = 16
 OFFSET_ALARMS = 24
 ALARM_WORDS = 4
+OFFSET_TOTAL_LREAL = 32
 
 STATE_IDLE = 0
 STATE_RUNNING = 1
@@ -228,6 +230,7 @@ class MachineModel:
     # --- PLC belleği --------------------------------------------------------
     def write_db(self, db: bytearray) -> None:
         util.set_dint(db, OFFSET_TOTAL, self.total_count)
+        util.set_lreal(db, OFFSET_TOTAL_LREAL, float(self.total_count))
         util.set_dint(db, OFFSET_SCRAP, self.scrap_count)
         util.set_bool(db, OFFSET_RUNNING, 0, self.running)
         util.set_int(db, OFFSET_STATE, self.state_code)

@@ -11,9 +11,11 @@
       ["DB65535,DW65535", { "db": 65535, "type": "DWORD", "offset": 65535 }, "DB65535,DWORD65535"],
       ["DB3,I2", { "db": 3, "type": "INT", "offset": 2 }, "DB3,INT2"],
       ["DB10,WORD0.32", { "db": 10, "type": "WORD", "offset": 0, "count": 32 }, "DB10,WORD0.32"],
-      ["db10,w64.256", { "db": 10, "type": "WORD", "offset": 64, "count": 256 }, "DB10,WORD64.256"]
+      ["db10,w64.256", { "db": 10, "type": "WORD", "offset": 64, "count": 256 }, "DB10,WORD64.256"],
+      ["DB1,LREAL0", { "db": 1, "type": "LREAL", "offset": 0 }, "DB1,LREAL0"],
+      ["db300,lr16", { "db": 300, "type": "LREAL", "offset": 16 }, "DB300,LREAL16"]
     ],
-    "invalid": ["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LREAL0", "", "DB65536,INT0", "DB1,INT65536", "DB1,CHAR0", "DB1,WORD0.257", "DB1,WORD0.0", "DB1,X8.10"]
+    "invalid": ["DB0,INT0", "DB1,X8", "DB1,X8.8", "DB1,INT2.1", "DB1,STRING0", "M10.0", "DB1;INT0", "DB1,LINT0", "", "DB65536,INT0", "DB1,INT65536", "DB1,CHAR0", "DB1,WORD0.257", "DB1,WORD0.0", "DB1,X8.10"]
   },
   "tags": {
     "valid": [
@@ -27,7 +29,10 @@
       { "name": "ist3_kosu", "address": "DB200,X912.2", "role": "process", "station": 3, "station_signal": "running" },
       { "name": "running", "address": "DB200,X952.2", "role": "running", "station": 7, "station_signal": "running" },
       { "name": "alarms_general", "address": "DB10,WORD0.32", "role": "alarm_bits" },
-      { "name": "alarm_word1", "address": "DB10,INT64", "role": "alarm_bits" }
+      { "name": "alarm_word1", "address": "DB10,INT64", "role": "alarm_bits" },
+      { "name": "total_count", "address": "DB300,LREAL16", "role": "total_count" },
+      { "name": "hurda", "address": "DB300,LREAL24", "role": "scrap_count" },
+      { "name": "basinc", "address": "DB300,LREAL32", "role": "process", "unit": "bar" }
     ],
     "invalid": [
       { "name": "total_count", "address": "DB1,INT0", "role": "total_count" },
@@ -47,7 +52,12 @@
       { "name": "x", "address": "DB1,INT0", "role": "process", "station": 1, "station_signal": "running" },
       { "name": "x", "address": "DB1,X0.0", "role": "process", "station": 0, "station_signal": "running" },
       { "name": "x", "address": "DB1,X0.0", "role": "process", "station": 100, "station_signal": "running" },
-      { "name": "x", "address": "DB1,X0.0", "role": "process", "station": 1, "station_signal": "blocked" }
+      { "name": "x", "address": "DB1,X0.0", "role": "process", "station": 1, "station_signal": "blocked" },
+      { "name": "running", "address": "DB300,LREAL0", "role": "running" },
+      { "name": "ariza_kodu", "address": "DB300,LREAL0", "role": "fault_code" },
+      { "name": "durum", "address": "DB300,LREAL0", "role": "state_code" },
+      { "name": "degerler", "address": "DB300,LREAL0.2", "role": "process" },
+      { "name": "x", "address": "DB300,LREAL0", "role": "process", "station": 1, "station_signal": "running" }
     ]
   },
   "tagLists": {

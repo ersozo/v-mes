@@ -66,3 +66,13 @@ def test_messages_name_the_tag_and_explain_station_column():
     assert '"ist5_sayac"' in msg and "İstasyon kutusunu boşaltın" in msg and "WORD tipi uygun değil" in msg
     with pytest.raises(ValueError, match='"sayac": "total_count" rolü için INT tipi uygun değil'):
         TagDefinition(name="sayac", address="DB1,INT0", role="total_count")
+
+
+def test_lreal_driver_address_and_byte_range():
+    from mes_api.plc import parse_s7_address
+
+    a = parse_s7_address("db300,lr16")
+    assert a.format() == "DB300,LREAL16"
+    assert a.driver_address() == "DB300,BYTE16.8"
+    assert a.byte_range() == (16, 24)
+    assert parse_s7_address("DB10,WORD0.32").driver_address() == "DB10,WORD0.32"

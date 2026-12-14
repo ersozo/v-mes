@@ -17,7 +17,7 @@ MAX_ARRAY_LENGTH = 256
 # Bir makinedeki alarm tag'lerinin toplam word sayısı sınırı
 MAX_ALARM_WORDS = 256
 
-S7DataType = Literal["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"]
+S7DataType = Literal["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL", "LREAL"]
 
 _TYPE_ALIASES: dict[str, S7DataType] = {
     "X": "X",
@@ -27,21 +27,23 @@ _TYPE_ALIASES: dict[str, S7DataType] = {
     "DI": "DINT", "DINT": "DINT",
     "DW": "DWORD", "DWORD": "DWORD",
     "R": "REAL", "REAL": "REAL",
+    "LR": "LREAL", "LREAL": "LREAL",
 }
-_TYPE_SIZE: dict[str, int] = {"X": 1, "BYTE": 1, "INT": 2, "WORD": 2, "DINT": 4, "DWORD": 4, "REAL": 4}
+_TYPE_SIZE: dict[str, int] = {"X": 1, "BYTE": 1, "INT": 2, "WORD": 2, "DINT": 4, "DWORD": 4, "REAL": 4, "LREAL": 8}
 
 TagRole = Literal["total_count", "scrap_count", "running", "state_code", "fault_code", "alarm_bits", "process"]
 _SINGLE_ROLES = {"total_count", "scrap_count", "running", "state_code", "fault_code"}
 _ROLE_TYPES: dict[str, set[str]] = {
-    "total_count": {"DINT", "DWORD", "WORD"},
-    "scrap_count": {"DINT", "DWORD", "WORD"},
+    # LREAL: tam sayı değerli sayaçlar (2^53'e kadar kayıpsız); akışta en yakın tam sayıya yuvarlanır
+    "total_count": {"DINT", "DWORD", "WORD", "LREAL"},
+    "scrap_count": {"DINT", "DWORD", "WORD", "LREAL"},
     "running": {"X", "BYTE", "INT", "WORD", "DINT"},
     "state_code": {"BYTE", "INT", "WORD", "DINT", "DWORD"},
     # Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2)
     "fault_code": {"BYTE", "INT", "WORD", "DINT"},
     # Alarm bitleri (WinCC discrete alarms tetik tag'i): word veya word dizisi; birden çok olabilir (§14.2)
     "alarm_bits": {"INT", "WORD"},
-    "process": {"X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"},
+    "process": {"X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL", "LREAL"},
 }
 
 # İstasyon sinyalleri: seri istasyonlu makinelerde istasyon bazlı (darboğaz) analiz için.
@@ -64,6 +66,16 @@ class S7Address:
         if self.type == "X":
             return f"DB{self.db},X{self.offset}.{self.bit}"
         return f"DB{self.db},{self.type}{self.offset}" + (f".{self.count}" if self.count else "")
+
+    def driver_address(self) -> str:
+        """Node-RED'e (node-red-contrib-s7) yazılacak okuma adresi.
+
+        LREAL sürücüde desteklenmediği için aynı 8 bayt BYTE dizisi olarak okunur
+        ("DB1,LREAL8" → "DB1,BYTE8.8") ve akışın normalize fonksiyonunda çözülür.
+        """
+        if self.type == "LREAL":
+            return f"DB{self.db},BYTE{self.offset}.8"
+        return self.format()
 
     def byte_range(self) -> tuple[int, int]:
         return self.offset, self.offset + _TYPE_SIZE[self.type] * (self.count or 1)
@@ -90,7 +102,7 @@ def parse_s7_address(value: str) -> S7Address:
     db_s, type_s, offset_s, bit_s = m.groups()
     t = _TYPE_ALIASES.get(type_s)
     if t is None:
-        raise AddressError(f'Desteklenmeyen tip "{type_s}". Desteklenenler: X, BYTE, INT, WORD, DINT, DWORD, REAL')
+        raise AddressError(f'Desteklenmeyen tip "{type_s}". Desteklenenler: X, BYTE, INT, WORD, DINT, DWORD, REAL, LREAL')
     db, offset = int(db_s), int(offset_s)
     if not 1 <= db <= 65535:
         raise AddressError("DB numarası 1–65535 arasında olmalı")

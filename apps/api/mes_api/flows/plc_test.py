@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from mes_api.flows.generator import MANAGED_PREFIX, MachineSpec, TagSpec, _tab_of, node_id, s7_endpoint
+from mes_api.flows.generator import MANAGED_PREFIX, MachineSpec, TagSpec, lreal_tags, _tab_of, lreal_js, node_id, s7_endpoint
 from mes_api.flows.nodered import FlowConflictError, NodeRedAdmin
 
 TEST_PREFIX = f"{MANAGED_PREFIX}test-"
@@ -77,7 +77,9 @@ def build_test_flow(tab: str, machine: MachineSpec) -> list[dict]:
         s7_endpoint(ep, tab, f"test @ {machine.host}:{machine.port}", spec),
         {"id": s7in, "type": "s7 in", "z": tab, "name": "test okuma", "endpoint": ep, "mode": "all", "variable": "",
          "diff": False, "x": 140, "y": 60, "wires": [[store]]},
-        _func(tab, "store", "değerler", "flow.set('values', msg.payload);\nreturn null;", 60),
+        # LREAL bayt dizileri normal akıştaki gibi çözülür: test, MES'in göreceği değeri gösterir
+        _func(tab, "store", "değerler",
+              lreal_js(lreal_tags(machine)) + "flow.set('values', msg.payload);\nreturn null;", 60),
         {"id": node_id(tab, "status"), "type": "status", "z": tab, "name": "", "scope": [s7in], "x": 140, "y": 120, "wires": [[st_fn]]},
         _func(tab, "status-fn", "durum", "const s = msg.status || {};\nflow.set('status', (s.fill || '') + ':' + (s.text || ''));\nreturn null;", 120),
         {"id": node_id(tab, "catch"), "type": "catch", "z": tab, "name": "", "scope": None, "uncaught": False,

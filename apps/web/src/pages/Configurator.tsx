@@ -25,8 +25,8 @@ const ROLE_LABEL: Record<TagRole, string> = {
 };
 
 const ROLE_HINT: Record<TagRole, string> = {
-  total_count: "DINT / DWORD / WORD",
-  scrap_count: "DINT / DWORD / WORD",
+  total_count: "DINT / DWORD / WORD / LREAL",
+  scrap_count: "DINT / DWORD / WORD / LREAL",
   running: "X (bit) veya tamsayı",
   state_code: "1 = çalışıyor",
   fault_code: "0 = arıza yok; duruş nedeni",
@@ -526,9 +526,13 @@ function PlcTestPanel({ plc, edges }: { plc: PlcConfig; edges: Edge[] }) {
   });
   const edge = edges.find((e) => e.id === plc.edge_id);
   const r = test.data;
-  // REAL: TIA gibi 7 anlamlı basamak (float32 gürültüsü gizlenir); tam sayılar olduğu gibi
-  const value = (v: PlcTestResult["tags"][number]["value"]) =>
-    typeof v === "boolean" ? (v ? "1 (true)" : "0 (false)") : typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(7))) : String(v);
+  // REAL: TIA gibi 7 anlamlı basamak (float32 gürültüsü gizlenir), LREAL: 15; tam sayılar olduğu gibi
+  const value = (v: PlcTestResult["tags"][number]["value"], address: string) =>
+    typeof v === "boolean"
+      ? v ? "1 (true)" : "0 (false)"
+      : typeof v === "number" && !Number.isInteger(v)
+        ? String(Number(v.toPrecision(/,LREAL\d/.test(address) ? 15 : 7)))
+        : String(v);
   return (
     <div className="mt-4 rounded-lg border border-line p-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -560,7 +564,7 @@ function PlcTestPanel({ plc, edges }: { plc: PlcConfig; edges: Edge[] }) {
                   <tr key={t.name}>
                     <td>{t.name}</td>
                     <td className="font-mono">{t.address}</td>
-                    <td className="tabular font-mono">{t.read ? value(t.value) : <span className="text-danger">okunamadı</span>}</td>
+                    <td className="tabular font-mono">{t.read ? value(t.value, t.address) : <span className="text-danger">okunamadı</span>}</td>
                   </tr>
                 ))}
               </tbody>

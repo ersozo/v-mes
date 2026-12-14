@@ -3,6 +3,8 @@
 // Adres sözdizimi node-red-contrib-s7 ile uyumludur:
 //   DB<no>,<TİP><bayt>[.<bit>]     ör. DB1,DINT0   DB1,X8.0   DB1,REAL12
 //   DB<no>,<TİP><bayt>.<adet>      dizi (yalnızca alarm bitleri): ör. DB10,WORD0.32 → 32 word
+// LREAL (64 bit kayan nokta) node-red-contrib-s7'de yoktur: akışta 8 baytlık dizi olarak okunup
+// normalize fonksiyonunda çözülür (apps/api/mes_api/flows/generator.py).
 // S7-1200/1500'de okunan DB'lerde "Optimized block access" KAPALI olmalıdır.
 
 import { z } from "zod";
@@ -24,6 +26,8 @@ const TYPE_ALIASES = {
   DWORD: "DWORD",
   R: "REAL",
   REAL: "REAL",
+  LR: "LREAL",
+  LREAL: "LREAL",
 } as const;
 
 export type S7DataType = (typeof TYPE_ALIASES)[keyof typeof TYPE_ALIASES];
@@ -36,6 +40,7 @@ const TYPE_SIZE: Record<S7DataType, number> = {
   DINT: 4,
   DWORD: 4,
   REAL: 4,
+  LREAL: 8,
 };
 
 export interface S7Address {
@@ -63,7 +68,7 @@ export function parseS7Address(input: string): ParseResult<S7Address> {
   const [, dbStr, typeStr, offsetStr, bitStr] = m as unknown as [string, string, string, string, string | undefined];
   const type = (TYPE_ALIASES as Record<string, S7DataType>)[typeStr];
   if (!type) {
-    return { ok: false, error: `Desteklenmeyen tip "${typeStr}". Desteklenenler: X, BYTE, INT, WORD, DINT, DWORD, REAL` };
+    return { ok: false, error: `Desteklenmeyen tip "${typeStr}". Desteklenenler: X, BYTE, INT, WORD, DINT, DWORD, REAL, LREAL` };
   }
   const db = Number(dbStr);
   const offset = Number(offsetStr);
@@ -130,15 +135,16 @@ const SINGLE_ROLES: ReadonlySet<TagRole> = new Set(["total_count", "scrap_count"
  * negatif değere düştüğünde sıfırlanmadan ayırt edilemez.
  */
 const ROLE_TYPES: Record<TagRole, ReadonlySet<S7DataType>> = {
-  total_count: new Set(["DINT", "DWORD", "WORD"]),
-  scrap_count: new Set(["DINT", "DWORD", "WORD"]),
+  /** LREAL: tam sayı değerli sayaçlar (2⁵³'e kadar kayıpsız); akışta en yakın tam sayıya yuvarlanır. */
+  total_count: new Set(["DINT", "DWORD", "WORD", "LREAL"]),
+  scrap_count: new Set(["DINT", "DWORD", "WORD", "LREAL"]),
   running: new Set(["X", "BYTE", "INT", "WORD", "DINT"]),
   state_code: new Set(["BYTE", "INT", "WORD", "DINT", "DWORD"]),
   /** Arıza kodu (0 = arıza yok): yalnızca duruş nedenini belirler, çalışma durumunu etkilemez (ARCHITECTURE §14.2). */
   fault_code: new Set(["BYTE", "INT", "WORD", "DINT"]),
   /** Alarm bitleri (WinCC discrete alarms tetik tag'i): word veya word dizisi; birden çok olabilir (§14.2). */
   alarm_bits: new Set(["INT", "WORD"]),
-  process: new Set(["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL"]),
+  process: new Set(["X", "BYTE", "INT", "WORD", "DINT", "DWORD", "REAL", "LREAL"]),
 };
 
 /**
