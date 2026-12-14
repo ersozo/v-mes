@@ -40,6 +40,7 @@ services:
     volumes:
       - ./infra/certs/server.crt:/etc/nginx/certs/server.crt:ro
       - ./infra/certs/server.key:/etc/nginx/certs/server.key:ro
+      - ./infra/nginx-local:/etc/nginx/mes-local:ro
     command: ["sh", "-c", "cp /etc/nginx/mes/nginx.tls.conf /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
     ports: !override
       - "80:8080"

@@ -235,6 +235,26 @@ alias mes='docker compose -f /opt/v-mes/docker-compose.yml -f /opt/v-mes/docker-
 # kullanım: mes ps, mes logs -f ingestion, mes restart api
 ```
 
+### 5.5 Yük dengeleyici (domain) arkasında çalışma
+
+Kullanıcılar sunucuya IT'nin tanımladığı bir domain ve yük dengeleyici (LB) üzerinden geliyorsa:
+
+1. **LB arka ucu HTTPS 443 olmalı.** LB sunucuya HTTP 80 ile bağlanırsa nginx'in 80 → 443 yönlendirmesi sonsuz döngü yapar (tarayıcıda "çok fazla yönlendirme"; `curl -skI -L https://<domain>` hep `301` ve `Server: nginx/1.x` döner). LB'de arka uç sertifika doğrulaması kapalı (kendinden imzalı sertifikada) ve LB → sunucu trafiğinde SSL inspection olmamalı; `/socket.io/` için WebSocket açık olmalı.
+2. **`CORS_ORIGIN`'e domain'i ekleyin:** `CORS_ORIGIN=https://<sunucu-ip>,https://<domain>` → `mes up -d api ingestion`.
+3. **Gerçek kullanıcı IP'si:** LB arkasında tüm istekler LB'nin IP'sinden gelir; giriş denemesi sınırı (IP başına dakikada 10) tüm kullanıcılar için ortak olur. LB'den `X-Forwarded-For` başlığını eklemesini isteyin, sonra:
+
+   ```bash
+   mes logs --tail 5 web
+   # 10.3.10.211 - - [...] "GET / ..." 200 ... "10.145.32.143"
+   #  ^ LB kaynak IP'si                      ^ X-Forwarded-For (gerçek kullanıcı; "-" ise başlık gelmiyor)
+   cp infra/nginx-local/real-ip.conf.example infra/nginx-local/real-ip.conf
+   nano infra/nginx-local/real-ip.conf      # set_real_ip_from = LB kaynak IP'si
+   mes restart web
+   mes logs --tail 5 web                    # artık satır başında kullanıcı IP'si görünmeli
+   ```
+
+   `set_real_ip_from`'a yalnızca LB'nin IP'sini yazın: başka adreslerden gelen `X-Forwarded-For` başlığına güvenilmez, böylece IP sahteciliği yapılamaz. LB'yi atlayıp doğrudan IP ile gelen kullanıcılar kendi IP'leriyle görünür.
+
 ## 6. HUBBOX bağlantısı ve ilk makine
 
 ### 6.1 Ayarlar (tüm HUBBOX'lar için ortak)

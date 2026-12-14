@@ -9,3 +9,6 @@ __pycache__/
 coverage/
 infra/certs/
 backups/
+
+# Sunucuya özel nginx ayarları (örnekler ve README git'te kalır)
+infra/nginx-local/*.conf
