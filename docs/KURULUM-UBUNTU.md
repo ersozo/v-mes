@@ -156,7 +156,7 @@ ssh -L 18083:127.0.0.1:18083 -L 1880:127.0.0.1:1880 <kullanıcı>@<sunucu-ip>
 
 Depo private olduğundan erişim **HTTPS + fine-grained token** ile yapılır. Kurumsal firewall 443'te yalnızca HTTPS'e izin verir; SSH (22 ve `ssh.github.com:443`) kesilir, bu yüzden deploy key çalışmaz.
 
-GitHub'da token (`https://github.com/settings/personal-access-tokens/new`): *Only select repositories* → `ersozo/v-mes`, *Contents: Read-only*, başka izin yok, süre 1 yıl (dolunca `git pull` hata verir; yeni token'la `~/.git-credentials` güncellenir).
+GitHub'da token (`https://github.com/settings/personal-access-tokens/new`): *Only select repositories* → `ersozo/v-mes`, *Contents: Read-only*, başka izin yok, süre 1 yıl (dolunca `git fetch` hata verir; yeni token'la `~/.git-credentials` güncellenir).
 
 ```bash
 git config --global credential.helper store      # token ~/.git-credentials'ta (600) saklanır
@@ -365,16 +365,30 @@ EOF
 
 Yeniden başlatma sırasında edge'ler MQTT'ye bağlanamaz; Node-RED yeniden bağlanır, kesinti süresi raporlarda "veri yok" olarak görünür (OEE'ye katılmaz). Gece yarısı vardiyası varsa saati vardiya düzenine göre seçin. Docker paketleri de bu yolla güncellenebilir; güncelleme sırasında konteynerler kısa süre yeniden başlar.
 
-**V-MES güncellemesi:**
+**V-MES güncellemesi:** Sunucu `main` dalını değil, sürüm etiketlerini (`prod-YYYY-MM-DD`) çalıştırır. Etiketi geliştirme tarafı oluşturur; etiket, sahaya çıkacak gözden geçirilmiş commit'i gösterir. Sunucunun `git status`'ta "HEAD detached at prod-…" göstermesi normaldir.
 
 ```bash
 cd /opt/v-mes
-git pull
-mes run --rm --build db-migrate   # önce veritabanı: yeni kod yeni kolonları bekler
+git describe --tags                # şu an çalışan sürüm (ör. prod-2026-12-15)
+git fetch --tags
+git tag -l 'prod-*'                # mevcut sürümler; en yenisi sonda
+git checkout prod-YYYY-MM-DD       # yeni sürüm
+mes run --rm --build db-migrate    # önce veritabanı: yeni kod yeni kolonları bekler
 mes up -d --build
 ```
 
 Sıra önemlidir: önce `up` yapılırsa yeni API, migration bitene kadar henüz olmayan kolonları sorgular ve ilgili sayfalar hata verir. Migration çıktısında yeni dosyalar `uygulanıyor: V0xx__….sql` ve sonunda `tamamlandı` görünmelidir. Migration öncesi yedek önerilir (`sudo ./scripts/backup.sh`).
+
+Sürüm notunda "migration yok" yazıyorsa `db-migrate` adımı atlanabilir; çalıştırmak da zararsızdır (uygulanmış migration'lar tekrar uygulanmaz). Yalnızca belirli servisler değiştiyse (ör. `mes up -d --build api web`) diğerleri yeniden başlatılmaz.
+
+**Geri dönüş:** Önceki etiketi checkout edip servisleri yeniden derleyin:
+
+```bash
+git checkout prod-<önceki-tarih>
+mes up -d --build
+```
+
+Yeni sürüm bir migration uyguladıysa kod geri alınsa bile veritabanı geri alınmaz. Migration'lar genelde yalnızca ekleme yaptığından eski kod çoğunlukla çalışır; emin değilseniz migration öncesi alınan yedeğe dönün (§7).
 
 ### 8.1 Aşama 8'e geçiş: boş veritabanıyla yeniden kurulum (bir kez)
 

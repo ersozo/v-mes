@@ -235,8 +235,20 @@ Tüm servisler JSON-file sürücüsüyle 5 × 10 MB döndürmeli log tutar: `doc
 
 ### Güncelleme
 
+Prod sunucusu sürüm etiketlerini (`prod-YYYY-MM-DD`) çalıştırır; ayrıntılar ve geri dönüş için `docs/KURULUM-UBUNTU.md` §8.
+
+Sürüm çıkarma (geliştirme tarafı): `main` gözden geçirilmiş ve dağıtılabilir olmalıdır.
+
 ```bash
-git pull
+git log --oneline "$(git describe --tags --abbrev=0 --match 'prod-*' origin/main)"..origin/main   # prod'da olmayan commit'ler
+git tag -a prod-YYYY-MM-DD origin/main -m "Prod sürümü YYYY-MM-DD: <özet; migration var/yok>"
+git push origin prod-YYYY-MM-DD
+```
+
+Sunucuda:
+
+```bash
+git fetch --tags && git checkout prod-YYYY-MM-DD
 docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --build db-migrate   # -f prod şart: yoksa mssql prod ayarları olmadan (1433 dışarı açık) yeniden oluşturulur
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
