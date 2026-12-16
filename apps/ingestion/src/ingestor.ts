@@ -44,6 +44,8 @@ export interface IngestStats {
 export class Ingestor {
   private machinesByCode = new Map<string, MachineRecord>();
   private machinesById = new Map<number, MachineRecord>();
+  /** edge_id → makinelerinin fabrikaları (edge her biri için ayrı heartbeat yayınlar) */
+  private edgeSites = new Map<string, Set<string>>();
   private lastTsByMachine = new Map<number, number>();
   private buffer: TelemetryRow[] = [];
   private flushing = false;
@@ -89,6 +91,12 @@ export class Ingestor {
     for (const bad of invalid) this.log.warn({ machine: bad.code, error: bad.error }, "geçersiz tag konfigürasyonu; makine atlandı");
     this.machinesByCode = new Map(machines.map((m) => [m.code, m]));
     this.machinesById = new Map(machines.map((m) => [m.id, m]));
+    this.edgeSites = new Map();
+    for (const m of machines) {
+      let sites = this.edgeSites.get(m.edgeId);
+      if (!sites) this.edgeSites.set(m.edgeId, (sites = new Set()));
+      sites.add(m.siteSlug);
+    }
     this.engine.setProfiles(machines.map(toProfile), Date.now());
     this.faults.updateWindow(faultWindow(this.cfg, settings));
     this.faults.forget(new Set(machines.map((m) => m.id)));
@@ -115,14 +123,19 @@ export class Ingestor {
     if (parsedTopic.kind === "heartbeat") {
       const hb = heartbeatPayloadSchema.safeParse(json);
       if (!hb.success || hb.data.edge_id !== parsedTopic.edgeId) return this.reject(topic, raw, "geçersiz heartbeat");
+      // Makinesi olmayan edge'in sinyali eskisi gibi kabul edilir (izlemeden kendiliğinden çıkar).
+      const sites = this.edgeSites.get(hb.data.edge_id);
+      if (sites && !sites.has(parsedTopic.site)) {
+        return this.reject(topic, raw, `edge bu fabrikada makine okumuyor (fabrikaları: ${[...sites].join(", ")})`);
+      }
       this.trackClock(hb.data.edge_id, now - new Date(hb.data.ts).getTime());
       return this.handleEvents(this.engine.onHeartbeat(hb.data.edge_id, now));
     }
 
     const machine = this.machinesByCode.get(parsedTopic.machine);
     if (!machine) return this.reject(topic, raw, `kayıtlı/aktif olmayan makine: ${parsedTopic.machine}`);
-    if (machine.areaSlug !== parsedTopic.area || machine.lineSlug !== parsedTopic.line) {
-      return this.reject(topic, raw, `topic hiyerarşisi kayıtla uyuşmuyor (beklenen ${machine.areaSlug}/${machine.lineSlug})`);
+    if (machine.siteSlug !== parsedTopic.site || machine.areaSlug !== parsedTopic.area) {
+      return this.reject(topic, raw, `topic hiyerarşisi kayıtla uyuşmuyor (beklenen ${machine.siteSlug}/${machine.areaSlug})`);
     }
 
     if (parsedTopic.kind === "status") {

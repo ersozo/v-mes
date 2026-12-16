@@ -87,14 +87,21 @@ v-mes-2/
 ## 4. UNS (Unified Namespace) — ISA-95 Topic Standardı
 
 ```
-factory/{area_slug}/{line_slug}/{machine_code}/telemetry   # periyodik tag değerleri (QoS 1)
-factory/{area_slug}/{line_slug}/{machine_code}/status      # edge bağlantı durumu, retained (QoS 1)
-factory/_edge/{edge_id}/heartbeat                          # Node-RED canlılık sinyali (QoS 0)
+{site_slug}/{area_slug}/{machine_code}/telemetry   # periyodik tag değerleri (QoS 1)
+{site_slug}/{area_slug}/{machine_code}/status      # edge bağlantı durumu, retained (QoS 1)
+{site_slug}/_edge/{edge_id}/heartbeat              # Node-RED canlılık sinyali (QoS 0)
 ```
 
-- Slug'lar: küçük harf, `[a-z0-9-]`. `machine_code` makine için benzersiz, değişmez bir kısa koddur (ör. `cnc-01`).
-- Ingestion aboneliği: `factory/+/+/+/telemetry`, `factory/+/+/+/status`, `factory/_edge/+/heartbeat`.
-- Topic'ten çıkan hiyerarşi ile payload'daki `machine_code` uyuşmazsa mesaj reddedilir (dead-letter).
+Örnekler: `buzdolabi/mekanik-1/yp-01/telemetry`, `buzdolabi/montaj-2/line-04/status`, `buzdolabi/_edge/sunucu/heartbeat`.
+
+- **Kök fabrikadır** (`sites.slug`); sabit bir önek yoktur. Federasyonda (fabrika sunucularından merkeze köprü) topic'ler çakışmaz, ACL fabrika bazında yazılabilir.
+- **Alan** (`areas.slug`) kurulum içinde benzersizdir. Adlandırma: bölüm + fabrika numarası (`mekanik-1` = Buzdolabı 1 Mekanik İmalat, `boyahane-2`).
+- **Hat topic'te yoktur.** Makine kodu kurulum genelinde benzersiz olduğundan hat gereksizdir; hat yalnızca planlama/raporlama birimidir. Makine başka hatta taşındığında topic değişmez; fabrika veya alan kısa adı değişirse ilgili akışlar yeniden dağıtılmalıdır.
+- **Makine kodu** (`machine_code`) kurulum genelinde benzersiz ve değişmezdir: tür kısaltması + fabrika genelinde sıralı numara (`yp-01`, `tf-01`, `line-01`).
+- Slug'lar: küçük harf, `[a-z0-9-]`. `_edge` segmenti slug kuralına uymadığı için alan adıyla çakışmaz.
+- **Heartbeat fabrika başınadır:** edge'e fabrika atanmaz; edge, makinesi olan her fabrika için ayrı bir heartbeat yayınlar (sunucudaki yerel edge birden fazla fabrikaya hizmet edebilir). Makinesi olmayan edge sinyal yayınlamaz.
+- Ingestion aboneliği: `+/+/+/telemetry`, `+/+/+/status`, `+/_edge/+/heartbeat`.
+- Topic'teki fabrika/alan kayıtla, payload'daki `machine_code` topic'le uyuşmazsa mesaj reddedilir (dead-letter). Heartbeat, edge'in o fabrikada makinesi yoksa reddedilir.
 
 ### 4.1. Payload Sözleşmesi (`packages/contracts`)
 
@@ -124,8 +131,8 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 ### 5.1. Ana Veri (Master Data)
 | Tablo | Önemli alanlar |
 |---|---|
-| `sites` | `id`, `slug`, `name` — fabrika; bir kurulumda bir ya da iki fabrika (Buzdolabı 1 + 2) |
-| `areas` | `id`, `site_id`, `slug` (kurulum içinde benzersiz; UNS topic'inde fabrika yoktur), `name` — fabrikası sonradan değişmez |
+| `sites` | `id`, `slug` (UNS topic'inin kökü, ör. `buzdolabi`), `name` — fabrika |
+| `areas` | `id`, `site_id`, `slug` (kurulum içinde benzersiz; UNS topic'inin ikinci seviyesi, ör. `mekanik-1`), `name` — fabrikası sonradan değişmez |
 | `lines` | `id`, `area_id`, `slug`, `name`, `is_standalone` (tekil makine: en fazla bir makineli hat; ekranda hat seviyesi gizlenir) |
 | `edges` | `id`, `code` (heartbeat topic'indeki edge_id), `name`, `nodered_url`, `is_active` |
 | `machines` | `id`, `line_id`, `code`, `name`, `is_active`, `state_source` (`tag` \| `counter`), `counter_idle_seconds`, `scrap_source` (`plc` \| `manual`) |
@@ -201,7 +208,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 4. **Akış üretimi:** Her edge için ayrı üretilir: edge'e atanmış makineler hatlarına göre gruplanır ve her hat için bir Node-RED sekmesi (flow tab) üretilir; edge yalnızca kendi makinelerini okur. Sekme ID'leri deterministiktir (`mes-line-{line_id}`, `mes-edge-{edge_kodu}`), böylece yeniden üretimde aynı sekme güncellenir. MQTT bağlantısı edge türünden gelir: HUBBOX'ta ortam değişkenleri yönetilemediği için bilgiler akışa yazılır (`inline`, `FLOW_MQTT_*`, TLS 8883; şifre Node-RED credential deposunda, değişikliği HMAC parmak iziyle farkta görünür). Yerel edge Node-RED'in kendi ortam değişkenlerini kullanır (`env`, Docker iç ağında 1883, TLS yok). Bir türün ayarı eksikse yalnızca o türdeki edge'lerin planı/kontrolü hata verir.
    - Makine başına: `s7 endpoint` (config), `s7 in` (tüm değişkenler, `poll_ms`), normalizasyon `function` (payload sözleşmesini üretir), `mqtt out`.
    - Makine başına durum izleme: `s7 in` düğümünün durum değişiklikleri (`status` düğümü) ve ilk başarılı okuma, `status` topic'ine retained olarak yayınlanır. (S7 düğümünün ilk durum olayı akış başlarken kaçabildiği için normalize fonksiyonu da ilk okumada `online: true` yayınlar.)
-   - Heartbeat ayrı bir edge sekmesindedir (`mes-edge-{edge_id}`): `inject` (10 sn) → `factory/_edge/{edge_id}/heartbeat`.
+   - Heartbeat ayrı bir edge sekmesindedir (`mes-edge-{edge_id}`): `inject` (10 sn) → edge'in makinesi olan her fabrika için `{site}/_edge/{edge_id}/heartbeat`.
    - MQTT kullanıcı bilgileri akışa `${MQTT_USER}` / `${MQTT_PASSWORD}` ortam değişkeni referansı olarak yazılır; şifreler akış JSON'ına ve API'ye girmez.
 5. **Önizleme:** `GET /api/flows/preview` — edge başına mevcut durumla fark (eklenen/değişen/silinen sekmeler) ve erişilemeyen edge'ler.
 6. **Deploy (sıfır kesinti):** `POST /api/flows/deploy[?edge_id=]` (yalnızca `admin`/`engineer`). Her edge bağımsızdır: erişilemeyen bir edge diğerlerinin dağıtımını engellemez; sonuç ve geçmiş edge başına tutulur.
@@ -224,7 +231,7 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 
 - PLC'lere iki yoldan erişilir (§14.1). Eski makinelerin PLC'leri izole makine ağındadır (`192.168.10.x`) ve dışarıya kapalıdır; Node-RED bu ağa yalnızca HUBBOX Connect X2'nin sağladığı tünel/rota üzerinden erişir. Yeni makinelerin PLC'leri fabrika ağında benzersiz IP'lidir; sunucudaki Node-RED onlara TCP 102 ile bağlanır (bağlantıyı yalnızca sunucu başlatır). PLC'ye yazma yapılmaz; sistem **salt okunurdur**.
 - **Edge watchdog:** Ingestion heartbeat'i izler; `edge_heartbeat_timeout_seconds` (30 sn) boyunca heartbeat gelmezse `edge` olayıyla arayüzde uyarı gösterilir. Makinelerin `offline` durumu ise makine bazında belirlenir (status mesajı veya telemetri zaman aşımı); böylece edge'in tamamen düşmesi ile tek bir PLC'nin kopması ayırt edilir.
-- **EMQX:** Anonim erişim kapalı. Servis başına kullanıcı ve ACL: Node-RED yalnızca `factory/#` yayınlayabilir; ingestion yalnızca abone olabilir. Üretimde TLS (8883).
+- **EMQX:** Anonim erişim kapalı. Servis başına kullanıcı ve ACL: Node-RED yalnızca UNS kalıplarına (`+/+/+/telemetry`, `+/+/+/status`, `+/_edge/+/heartbeat`) yayın yapabilir; ingestion yalnızca bu kalıplara abone olabilir. Diğer topic'lere yayın bağlantıyı keser. Üretimde TLS (8883).
 - **Node-RED:** `adminAuth` açık; editör ve Admin API yalnızca iç ağdan erişilebilir. API servisi Admin API'ye servis hesabıyla bağlanır.
 - **Uygulama yetkileri:**
 
@@ -420,6 +427,7 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 8 | Fabrika seviyesi ve vardiya planlaması — **uygulandı (2026-11-18, V006)** | `sites`, `areas.site_id`; tekil makine = `is_standalone` tek makineli hat; vardiyalar fabrika bazında ve sürümlü (`shift_versions`); çalışma düzenleri; hat planı (`line_plans`, planlama birimi hat; varsayılan düzen = süresiz kayıt); `machine_shifts` kaldırıldı. Ekranlar: konfigüratörde fabrika seviyesi ve tekil makine, Tanımlar → Vardiyalar'da sürümler ve çalışma düzenleri, yeni **Vardiya planı** ekranı, raporlarda fabrika kapsamı (tek fabrikada gizli), canlı panelde fabrika başına vardiya. Fabrika bazında yetki ve saat dilimi gerekmedi (her fabrika ayrı sunucu, Buzdolabı 1 + 2 aynı sunucuda ortak yetkiyle; hepsi Türkiye'de). UNS topic'i değişmedi. Sahaya boş veritabanıyla kurulur: Buzdolabı 2 hiyerarşisi `b2-` slug'larıyla yeniden tanımlanır, Mekanik'in akışı yeniden dağıtılır. **Sonraya bırakılanlar:** istisnalar (bayram/tatil "üretim yok", fazla mesai "ek vardiya") planın üstüne ayrı bir katman olarak eklenir. **Ayrı iş (montaj bandı devreye girmeden önce):** seri hatta hat OEE'si hattın çıkışına (son istasyon sayacı, darboğaz çevrimi) göre hesaplanmalı; şu an makine toplamı alınıyor. |
 | 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **uygulanıyor (2026-11-26, V008)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
 | 10 | PLC arıza kodundan otomatik duruş nedeni — **taslak (2026-11-27)** | Bkz. §14.2. Yeni tag rolü `fault_code`; makineye özel kod → duruş nedeni listesi (`machine_fault_codes`, TIA'dan içe aktarılır); ingestion duruş kaydını açarken kodu yazar ve eşlenmişse nedeni atar (`reason_source = plc`); operatör değiştirebilir. |
+| 11 | UNS topic'i: fabrika / alan / makine — **uygulandı (2026-12-16)** | Bkz. §4. `factory/{alan}/{hat}/{makine}` yerine `{fabrika}/{alan}/{makine}`; hat topic'ten çıktı, heartbeat fabrika başına. Veritabanı değişmedi. Buzdolabı 1 + 2 tek fabrika (`buzdolabi`) altında bölüm bazında (`mekanik-1`, `mekanik-2`) tanımlanır; prod'a boş veritabanıyla geçilir. |
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 

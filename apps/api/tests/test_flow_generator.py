@@ -20,8 +20,8 @@ def machine(code: str, poll_ms: int = 1000, edge: str = "edge-01") -> MachineSpe
     )
 
 
-def line(line_id: int, *machines: MachineSpec) -> LineSpec:
-    return LineSpec(id=line_id, area_slug="talasli-imalat", slug=f"hat-{line_id}", name=f"Hat {line_id}", machines=machines)
+def line(line_id: int, *machines: MachineSpec, site: str = "buzdolabi", area: str = "mekanik-1") -> LineSpec:
+    return LineSpec(id=line_id, site_slug=site, area_slug=area, slug=f"hat-{line_id}", name=f"Hat {line_id}", machines=machines)
 
 
 def by_type(nodes, t):
@@ -63,9 +63,33 @@ def test_endpoint_config_for_s7_1500():
 def test_topics_embedded_in_functions():
     nodes = build_managed_flows([line(1, machine("cnc-01"))], "edge-01")
     funcs = " ".join(n["func"] for n in by_type(nodes, "function"))
-    assert '"factory/talasli-imalat/hat-1/cnc-01/telemetry"' in funcs
-    assert '"factory/talasli-imalat/hat-1/cnc-01/status"' in funcs
-    assert '"factory/_edge/edge-01/heartbeat"' in funcs
+    # Hat topic'te yok: {site}/{area}/{machine}/...
+    assert '"buzdolabi/mekanik-1/cnc-01/telemetry"' in funcs
+    assert '"buzdolabi/mekanik-1/cnc-01/status"' in funcs
+    assert '"buzdolabi/_edge/edge-01/heartbeat"' in funcs
+    assert "factory/" not in funcs and "hat-1/cnc-01" not in funcs
+
+
+def test_online_state_key_follows_status_topic():
+    # Topic değişince (alan kısa adı) flow context'teki eski "çevrimiçi" değeri yeni topic'e retained status'u engellememeli
+    def funcs(area):
+        return " ".join(n["func"] for n in by_type(build_managed_flows([line(1, machine("cnc-01"), area=area)], "edge-01"), "function"))
+    assert '"online:buzdolabi/mekanik-1/cnc-01/status"' in funcs("mekanik-1")
+    assert '"online:buzdolabi/mekanik-2/cnc-01/status"' in funcs("mekanik-2")
+
+
+def test_heartbeat_per_site_of_edge_machines():
+    lines = [
+        line(1, machine("cnc-01"), site="buzdolabi"),
+        line(2, machine("cnc-02"), site="camasir", area="mekanik-1"),
+        line(3, machine("cnc-03", edge="edge-02"), site="kurutucu"),
+    ]
+    hb = next(n for n in by_type(build_managed_flows(lines, "edge-01"), "function") if n["name"] == "heartbeat")
+    assert '"buzdolabi/_edge/edge-01/heartbeat"' in hb["func"] and '"camasir/_edge/edge-01/heartbeat"' in hb["func"]
+    assert "kurutucu" not in hb["func"]
+    # Makinesi olmayan edge sinyal yayınlamaz (boş mesaj listesi)
+    empty = next(n for n in by_type(build_managed_flows(lines, "edge-09"), "function") if n["name"] == "heartbeat")
+    assert "return [[]];" in empty["func"]
 
 
 def test_mqtt_credentials_come_from_env():
@@ -88,7 +112,7 @@ def test_one_gateway_per_machine_same_line():
     e2 = build_managed_flows([l], "hubbox-02")
     assert [n["name"].split(" @")[0] for n in by_type(e1, "s7 endpoint")] == ["m-01"]
     assert [n["name"].split(" @")[0] for n in by_type(e2, "s7 endpoint")] == ["m-02"]
-    assert "factory/_edge/hubbox-02/heartbeat" in json.dumps(e2) and "hubbox-01" not in json.dumps(e2)
+    assert "buzdolabi/_edge/hubbox-02/heartbeat" in json.dumps(e2) and "hubbox-01" not in json.dumps(e2)
     # Aynı PLC adresi (her HUBBOX'ın kendi izole ağı) sorun değil
     assert by_type(e1, "s7 endpoint")[0]["address"] == by_type(e2, "s7 endpoint")[0]["address"]
 

@@ -105,7 +105,7 @@ Ardından **Kontrol**: tüm maddeler ✓ olmalı (erişim, kimlik doğrulama, No
 
 ## 6. Makineyi tanımlama
 
-**PLC konfigüratörü** → fabrika → (gerekirse alan ekleyin; kısa adı fabrika önekli, ör. `b2-mekanik-imalat`) → alanın yanındaki **+**:
+**PLC konfigüratörü** → fabrika → (gerekirse alan ekleyin; kısa ad = bölüm + fabrika numarası, ör. `mekanik-2`; UNS topic'i `{fabrika}/{alan}/{makine}/…`) → alanın yanındaki **+**:
 
 - **Seri hat** (ör. montaj bandı): *Tekil makine* işaretsiz bir hat ekleyin, sonra hattın yanındaki **+** ile istasyonları/makineleri ekleyin.
 - **Tek başına makine** (ör. Mekanik): *Tekil makine* işaretli bir hat ekleyin. Hat adı genellikle makinenin adıdır. Kaydedince doğrudan makine formu açılır; ekranlarda hat seviyesi görünmez. Tekil makinede en fazla bir makine olabilir.

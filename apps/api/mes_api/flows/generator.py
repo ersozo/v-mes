@@ -6,8 +6,11 @@
 sekmeleri yeniden başlar.
 
 Yönetilen sekmeler:
-    mes-edge-{edge_id}   heartbeat
+    mes-edge-{edge_id}   heartbeat (edge'in makinesi olan her fabrika için bir mesaj)
     mes-line-{line_id}   hattaki her makine için S7 okuma → normalize → MQTT
+
+UNS topic'leri (ARCHITECTURE §4): ``{site}/{area}/{machine}/telemetry|status`` ve
+``{site}/_edge/{edge_id}/heartbeat``. Hat topic'te yer almaz; sekmeler yine hat başınadır.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ class MachineSpec:
 @dataclass(frozen=True)
 class LineSpec:
     id: int
+    site_slug: str
     area_slug: str
     slug: str
     name: str
@@ -181,8 +185,13 @@ def _mqtt_out(tab: str, broker_id: str, y: int) -> dict:
     }
 
 
-def _online_key(machine: MachineSpec) -> str:
-    return f"online:{machine.code}"
+def _online_key(status_topic: str) -> str:
+    """Son yayınlanan çevrimiçi durumu (flow context; deploy'da korunur, Node-RED yeniden başlayınca silinir).
+
+    Anahtar status topic'ini içerir: topic değişirse (ör. alan kısa adı) ilk okumada yeni topic'e retained
+    status yeniden yayınlanır; aksi halde eski değer korunduğu için yeni topic'te retained mesaj oluşmazdı.
+    """
+    return f"online:{status_topic}"
 
 
 def _alarm_tags(machine: MachineSpec) -> list[dict]:
@@ -280,8 +289,8 @@ const out = [{{
 }}];{field_}
 // Veri okunabiliyorsa PLC çevrimiçidir. İlk okumada (veya kesinti sonrası) retained status yayınla:
 // S7 düğümünün ilk durum olayı akış başlarken kaçabildiği için yalnızca status düğümüne güvenilmez.
-if (flow.get({_js(_online_key(machine))}) !== true) {{
-    flow.set({_js(_online_key(machine))}, true);
+if (flow.get({_js(_online_key(status_topic))}) !== true) {{
+    flow.set({_js(_online_key(status_topic))}, true);
     out.push({{ topic: {_js(status_topic)}, qos: 1, retain: true,
         payload: {{ v: {PAYLOAD_VERSION}, machine_code: {_js(machine.code)}, ts, online: true }} }});
 }}
@@ -296,8 +305,8 @@ let online;
 if (s.fill === "green") online = true;
 else if (s.fill === "red" || (s.fill === "yellow" && s.text !== "connecting")) online = false;
 else return null;
-if (flow.get({_js(_online_key(machine))}) === online) return null;
-flow.set({_js(_online_key(machine))}, online);
+if (flow.get({_js(_online_key(topic))}) === online) return null;
+flow.set({_js(_online_key(topic))}, online);
 const payload = {{ v: {PAYLOAD_VERSION}, machine_code: {_js(machine.code)}, ts: new Date().toISOString(), online }};
 if (!online) payload.error = String(s.text || "offline");
 return {{ topic: {_js(topic)}, qos: 1, retain: true, payload }};
@@ -331,7 +340,7 @@ def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec) -> dict:
 
 
 def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_id: str) -> list[dict]:
-    base = f"factory/{line.area_slug}/{line.slug}/{m.code}"
+    base = f"{line.site_slug}/{line.area_slug}/{m.code}"
     y = 60 + row * 120
     endpoint_id = node_id(tab, m.code, "endpoint")
     s7in_id = node_id(tab, m.code, "s7in")
@@ -423,8 +432,17 @@ def build_line_flow(line: LineSpec, edge_id: str, mqtt: MqttOptions = MqttOption
     return nodes
 
 
-def build_edge_flow(edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dict]:
+def edge_sites(lines: list[LineSpec], edge_id: str) -> list[str]:
+    """Edge'in makinesi olan fabrikalar (heartbeat her biri için ayrı topic'e yayınlanır)."""
+    return sorted({l.site_slug for l in lines if any(m.edge == edge_id for m in l.machines)})
+
+
+def build_edge_flow(edge_id: str, sites: list[str], mqtt: MqttOptions = MqttOptions()) -> list[dict]:
+    """Heartbeat sekmesi. Makinesi olmayan edge sinyal yayınlamaz (izlenecek makinesi yoktur)."""
     tab = edge_tab_id(edge_id)
+    messages = ", ".join(
+        f"{{ topic: {_js(f'{site}/_edge/{edge_id}/heartbeat')}, qos: 0, retain: false, payload: p }}" for site in sites
+    )
     broker_nodes = _broker(tab, f"vmes-{edge_id}-edge", "EMQX (edge)", mqtt)
     mqtt_out = _mqtt_out(tab, broker_nodes[-1]["id"], 60)
     inject_id = node_id(tab, "heartbeat-inject")
@@ -461,9 +479,9 @@ def build_edge_flow(edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dic
             "z": tab,
             "name": "heartbeat",
             "func": (
-                "// Otomatik üretildi.\n"
-                f"return {{ topic: {_js(f'factory/_edge/{edge_id}/heartbeat')}, qos: 0, retain: false, "
-                f"payload: {{ v: {PAYLOAD_VERSION}, edge_id: {_js(edge_id)}, ts: new Date().toISOString() }} }};\n"
+                "// Otomatik üretildi. Edge'in makinesi olan her fabrika için bir mesaj.\n"
+                f"const p = {{ v: {PAYLOAD_VERSION}, edge_id: {_js(edge_id)}, ts: new Date().toISOString() }};\n"
+                f"return [[{messages}]];\n"
             ),
             "outputs": 1,
             "timeout": 0,
@@ -480,7 +498,7 @@ def build_edge_flow(edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dic
 
 def build_managed_flows(lines: list[LineSpec], edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dict]:
     """Belirli bir edge'in yönettiği tüm sekmeler ve düğümler (yalnızca makinesi olan hatlar)."""
-    nodes = build_edge_flow(edge_id, mqtt)
+    nodes = build_edge_flow(edge_id, edge_sites(lines, edge_id), mqtt)
     for line in sorted(lines, key=lambda l: l.id):
         if any(m.edge == edge_id for m in line.machines):
             nodes.extend(build_line_flow(line, edge_id, mqtt))

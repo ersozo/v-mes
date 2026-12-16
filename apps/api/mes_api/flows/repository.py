@@ -23,12 +23,13 @@ class EdgeRow:
 
 _QUERY = """
 SELECT l.id AS line_id, l.slug AS line_slug, l.name AS line_name,
-       a.slug AS area_slug, e.code AS edge_code,
+       s.slug AS site_slug, a.slug AS area_slug, e.code AS edge_code,
        m.code, m.name AS machine_name,
        c.host, c.port, c.rack, c.slot, c.poll_ms, c.tags_json
 FROM dbo.machines m
 JOIN dbo.lines l ON l.id = m.line_id
 JOIN dbo.areas a ON a.id = l.area_id
+JOIN dbo.sites s ON s.id = a.site_id
 JOIN dbo.machine_plc_configs c ON c.machine_id = m.id
 JOIN dbo.edges e ON e.id = c.edge_id
 WHERE m.is_active = 1 AND c.protocol = 's7'
@@ -51,7 +52,7 @@ def load_line_specs(conn: pymssql.Connection) -> list[LineSpec]:
     for r in rows:
         line = lines.setdefault(
             r["line_id"],
-            {"id": r["line_id"], "area_slug": r["area_slug"], "slug": r["line_slug"], "name": r["line_name"], "machines": []},
+            {"id": r["line_id"], "site_slug": r["site_slug"], "area_slug": r["area_slug"], "slug": r["line_slug"], "name": r["line_name"], "machines": []},
         )
         tags = tuple(TagSpec(name=t["name"], address=t["address"], role=t.get("role", "process")) for t in json.loads(r["tags_json"]))
         line["machines"].append(

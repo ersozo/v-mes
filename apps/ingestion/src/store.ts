@@ -12,8 +12,9 @@ export interface MachineRecord {
   id: number;
   code: string;
   lineId: number;
+  /** UNS topic'indeki fabrika ve alan (ARCHITECTURE §4; hat topic'te yer almaz) */
+  siteSlug: string;
   areaSlug: string;
-  lineSlug: string;
   edgeId: string;
   stateSource: "tag" | "counter";
   counterIdleSeconds: number;
@@ -74,12 +75,13 @@ export class Store {
 
   async loadMachines(): Promise<{ machines: MachineRecord[]; invalid: { code: string; error: string }[] }> {
     const r = await this.pool.request().query(`
-      SELECT m.id, m.code, m.line_id, a.slug AS area_slug, l.slug AS line_slug, e.code AS edge_id,
+      SELECT m.id, m.code, m.line_id, s.slug AS site_slug, a.slug AS area_slug, e.code AS edge_id,
              m.state_source, m.counter_idle_seconds, m.scrap_source,
              c.poll_ms, c.tags_json
       FROM dbo.machines m
       JOIN dbo.lines l ON l.id = m.line_id
       JOIN dbo.areas a ON a.id = l.area_id
+      JOIN dbo.sites s ON s.id = a.site_id
       JOIN dbo.machine_plc_configs c ON c.machine_id = m.id
       JOIN dbo.edges e ON e.id = c.edge_id
       WHERE m.is_active = 1`);
@@ -97,8 +99,8 @@ export class Store {
         id: row.id,
         code: row.code,
         lineId: row.line_id,
+        siteSlug: row.site_slug,
         areaSlug: row.area_slug,
-        lineSlug: row.line_slug,
         edgeId: row.edge_id,
         stateSource: row.state_source,
         counterIdleSeconds: row.counter_idle_seconds,

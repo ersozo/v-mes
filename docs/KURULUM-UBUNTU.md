@@ -413,6 +413,32 @@ Ardından arayüzde, sırasıyla:
 6. **Vardiya planı:** hatlara süresiz düzen atayın (ör. Mekanik → *Vardiya 1 + Vardiya 3*).
 7. **Tanımlar:** ürünler ve çevrim süreleri, duruş nedenleri ve renkleri; **Kullanıcılar**.
 
+### 8.2 UNS topic'i: fabrika / alan / makine (aşama 11, bir kez)
+
+Topic `factory/{alan}/{hat}/{makine}` yerine `{fabrika}/{alan}/{makine}` oldu (ARCHITECTURE §4). Buzdolabı 1 ve 2 tek fabrika (`buzdolabi`) altında, bölüm bazında alanlarla tanımlanır. Makine kodları değiştirilemediği için geçiş **boş veritabanıyla** yapılır (sahadaki veri deneme amaçlıdır).
+
+```bash
+cd /opt/v-mes
+sudo ./scripts/backup.sh                      # son yedek (backups/)
+git fetch --tags && git checkout prod-YYYY-MM-DD
+./scripts/reset-database.sh                   # api/ingestion'ı durdurur, MES_DB'yi siler (adını yazarak onaylanır)
+mes run --rm --build db-migrate
+mes up -d --build --force-recreate emqx       # yeni ACL (yalnızca yeni topic kalıpları)
+mes up -d --build
+mes exec emqx emqx ctl retainer clean 'factory/#'   # eski topic'lerdeki retained status mesajları
+```
+
+Ardından arayüzde (§8.1'deki sırayla):
+
+1. **PLC konfigüratörü:** fabrika *Buzdolabı*, kısa ad `buzdolabi`.
+2. **Alanlar:** bölüm + fabrika numarası: `mekanik-1`, `mekanik-2`, `plastik-1`, `kapi-pu-1`, `boyahane-1`, `montaj-1`, … (ad: *Buzdolabı 1 Mekanik İmalat* gibi).
+3. **Edge cihazları:** HUBBOX'ları ve yerel edge'i (`sunucu`) ekleyin, kontrol edin.
+4. **Makineler:** kod = tür kısaltması + fabrika genelinde sıralı numara (`yp-01`, `kp-01`, `up-01`, `line-01`); B1 ve B2 aynı sırayı paylaşır (kod sunucu içinde benzersiz olmalı). Tag'leri içe aktarın, **Tümünü dağıt**.
+5. **Vardiyalar ve çalışma düzenleri:** vardiya tanımları ortaktır; B1 ve B2 arasındaki farklar hat planında çalışma düzeniyle verilir. Molaları farklı olan vardiyalar ayrı tanımlanmalıdır (molalar vardiya sürümüne aittir).
+6. **Vardiya planı**, ürünler/çevrim süreleri, duruş nedenleri, kullanıcılar.
+
+Kontrol: `mes logs --tail 20 ingestion` içinde `mesaj reddedildi` olmamalı; canlı panelde makineler veri almalı. Dağıtılmamış (eski akışlı) bir edge'in telemetrisini EMQX yeni ACL nedeniyle reddeder ve bağlantısını keser; dağıtım sonrası düzelir.
+
 ## 9. Kabul testi
 
 Kurulumu teslim almadan önce:

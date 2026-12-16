@@ -139,7 +139,7 @@ function Tree({ sites, data, sel, onSelect }: { sites: Site[]; data: HierarchyAr
                           <Cpu className="size-4 text-muted" /> <span className="text-muted">{l.name} (makine yok)</span>
                         </button>
                       )}
-                      {m ? addBtn("Tekil makine ayarları (UNS adı)", () => onSelect({ kind: "line", id: l.id }), <Settings2 className="size-3.5" />)
+                      {m ? addBtn("Tekil makine ayarları", () => onSelect({ kind: "line", id: l.id }), <Settings2 className="size-3.5" />)
                         : addBtn("Makine ekle", () => onSelect({ kind: "machine", id: null, parent: l.id }))}
                     </div>
                   );
@@ -229,9 +229,20 @@ function SiteForm({ id, sites, onSaved, onDeleted }: { id: number | null; sites:
       <p className="text-ink-2">Vardiyalar ve çalışma düzenleri fabrika bazındadır. Aynı sunucuda yalnızca tek fabrika varsa raporlarda fabrika seviyesi gösterilmez.</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Ad">{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
-        <Field label="Kısa ad" hint="küçük harf, rakam, tire (ör. buzdolabi-2)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
+        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire — UNS topic'lerinin kökü (ör. buzdolabi)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
       </div>
+      {site && form.slug !== site.slug && <TopicChangeNote scope="Bu fabrikadaki" />}
     </FormCard>
+  );
+}
+
+/** Fabrika ve alan kısa adları UNS topic'inin parçasıdır (ARCHITECTURE §4); değişince akışlar yeniden dağıtılmalı. */
+function TopicChangeNote({ scope }: { scope: string }) {
+  return (
+    <p className="text-warning">
+      Kısa ad UNS topic'lerinin parçasıdır. {scope} makinelerin topic'leri değişir: kaydettikten sonra ilgili edge'lerin akışlarını yeniden dağıtın.
+      Dağıtılana kadar gelen veriler reddedilir.
+    </p>
   );
 }
 
@@ -254,8 +265,9 @@ function AreaForm({ id, siteId, sites, data, onSaved, onDeleted }: {
           </Select>
         )}</Field>
         <Field label="Ad">{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
-        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire — topic yolunda kullanılır; sunucu içinde benzersiz (ör. b2-mekanik-imalat)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
+        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire — topic yolunda kullanılır; sunucu içinde benzersiz (ör. mekanik-1)">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
       </div>
+      {area && form.slug !== area.slug && <TopicChangeNote scope="Bu alandaki" />}
     </FormCard>
   );
 }
@@ -286,7 +298,7 @@ function LineForm({ id, areaId, data, onSaved, onDeleted }: {
           </Select>
         )}</Field>
         <Field label="Ad" hint={form.is_standalone ? "Vardiya planında görünen ad (genellikle makinenin adı)" : undefined}>{(fid) => <Input id={fid} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
-        <Field label="Kısa ad (UNS)" hint="küçük harf, rakam, tire">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
+        <Field label="Kısa ad" hint="küçük harf, rakam, tire — UNS topic'inde yer almaz">{(fid) => <Input id={fid} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} />}</Field>
       </div>
     </FormCard>
   );
