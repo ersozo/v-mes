@@ -352,6 +352,8 @@ Veritabanı **SIMPLE recovery model**'de çalışır (migration aracı her çal�
 
 Geri yükleme: README → "Yedekleme ve geri yükleme". **Geri yüklemeyi kurulumdan sonra bir kez deneyin** (bkz. §9).
 
+**Tanım dosyası** (ARCHITECTURE §7.3): veritabanı yedeğinden ayrı olarak, tanımlar değiştikçe (yeni makine, vardiya düzeni…) Tanımlar → *Tanım dosyası* → **Tanımları dışa aktar** ile bir kopya alın ve yedek paylaşımında saklayın. Dosyada PLC IP adresleri bulunur. Sunucuda: `mkdir -p tanimlar && mes exec -T api python -m mes_api.tanimlar export > tanimlar/vmes-tanimlar-YYYYMMDD.json` (tarihi elle yazın).
+
 ## 8. Güncellemeler ve yeniden başlatma
 
 **Ubuntu güvenlik güncellemeleri** `unattended-upgrades` ile kendiliğinden kurulur. Çekirdek güncellemesi gibi yeniden başlatma gerektirenler için bakım saatinde otomatik yeniden başlatmayı açın (veya IT'nin yama takvimine bırakın):
@@ -438,6 +440,23 @@ Ardından arayüzde (§8.1'deki sırayla):
 6. **Vardiya planı**, ürünler/çevrim süreleri, duruş nedenleri, kullanıcılar.
 
 Kontrol: `mes logs --tail 20 ingestion` içinde `mesaj reddedildi` olmamalı; canlı panelde makineler veri almalı. Dağıtılmamış (eski akışlı) bir edge'in telemetrisini EMQX yeni ACL nedeniyle reddeder ve bağlantısını keser; dağıtım sonrası düzelir.
+
+### 8.3 Boş veritabanıyla yeniden kurulum ve tanımların geri yüklenmesi
+
+Şema geçişi veya kod/kısa ad değişikliği nedeniyle sıfırdan başlamak gerektiğinde (sürüm notu böyle söylüyorsa):
+
+```bash
+cd /opt/v-mes
+sudo ./scripts/backup.sh                      # tam yedek (backups/)
+./scripts/reset-database.sh                   # önce tanımları tanimlar/ altına yazar, sonra MES_DB'yi siler
+git fetch --tags && git checkout prod-YYYY-MM-DD
+mes run --rm --build db-migrate
+mes up -d --build
+```
+
+Ardından yönetici olarak giriş yapın: Tanımlar → *Tanım dosyası* → **İçe aktar** ile `tanimlar/` altındaki dosyayı seçin. Önizleme hatasızsa **İçe aktar**; sonra PLC konfigüratöründe edge'leri kontrol edip **Tümünü dağıt**. Sürüm bir kodun veya kısa adın değişmesini gerektiriyorsa dosyayı içe aktarmadan önce düzenleyin (referanslar kod/adla verildiği için ilgili yerleri birlikte değiştirin; önizleme eksik referansları gösterir). Kullanıcılar dosyada yoktur; yeniden oluşturulur (ilk yönetici `.env`'den).
+
+Sunucuda giriş yapmadan: `mes run --rm -v /opt/v-mes/tanimlar:/x api python -m mes_api.tanimlar import /x/<dosya>.json` (`--dry-run` ile yalnızca doğrulama).
 
 ## 9. Kabul testi
 

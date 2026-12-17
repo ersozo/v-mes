@@ -225,6 +225,17 @@ Tag değerleri sayı veya boolean'dır (boolean → 0/1 olarak saklanır). Sözl
 - CPU ayarlarında **"Permit access with PUT/GET communication" açık** olmalı.
 - Rack/slot: S7-1200/1500 için genelde `0/1`, S7-300 için `0/2`.
 
+### 7.3. Tanım Dosyası (dışa / içe aktarma)
+
+Kurulumun konfigürasyonu taşınabilir bir JSON dosyasıdır (`mes_api/tanimlar`). Amaç: veritabanı bilerek sıfırlandığında (şema geçişi, kod/kısa ad değişikliği) tanımları elle yeniden girmemek. Veritabanı yedeğinin yerine geçmez: yedek her şeyi (üretim verisi dahil) eski haliyle geri getirir; tanım dosyası yalnızca konfigürasyonu taşır ve elle düzenlenebilir.
+
+- **İçerik** (`"format": "vmes-tanimlar", "version": 1`): fabrika ayarları; edge'ler (yerel edge'in adresi yazılmaz); duruş nedenleri (üst neden, renk); fabrikalar → vardiyalar (sürümler ve molalarıyla), çalışma düzenleri, alanlar → hatlar (hat planı) → makineler (PLC bağlantısı, tag'ler, arıza/alarm kodu listesi); ürünler ve çevrim süreleri. **Girmeyenler:** kullanıcılar, üretim/operasyon verisi, dağıtım geçmişi. Edge şifreleri zaten `.env`'dedir.
+- **Referanslar** veritabanı kimliğiyle değil kod / kısa ad / adla verilir (`"edge": "hubbox-beretta"`, `"reason": "ARIZA-HID"`, plan → düzen adı, çevrim süresi → makine kodu). Dosyada bir kodu değiştirmek içe aktarmayı bozmaz. Bilinmeyen alan reddedilir (yazım hatası sessizce yok sayılmaz).
+- **Dışa aktarma:** Tanımlar → *Tanım dosyası* (yalnızca yönetici; dosyada PLC IP adresleri ve ağ yapısı var) veya sunucuda `python -m mes_api.tanimlar export`. Çıktı deterministiktir. `scripts/reset-database.sh` silmeden önce dosyayı `tanimlar/` altına yazar; yazamazsa silmez.
+- **İçe aktarma yalnızca boş kuruluma** yapılır (alan, edge, vardiya, düzen, ürün, duruş nedeni yoksa; migration'ın açtığı boş "Fabrika 1" dosyadaki fabrikalarla değişir). Önce önizleme: kayıt sayıları ve hatalar (yol, liste indeksi yerine kaydın koduyla: `sites[buzdolabi].areas[mekanik-2]…`). Alan kuralları API modelleriyle aynıdır; ayrıca kayıtlar arası kurallar denetlenir (benzersizlik, referanslar, tekil makine, zorunlu tag rolleri, plan çakışması, tek yerel edge, neden döngüsü). Yazım tek işlemdir; hata varsa hiçbir şey yazılmaz. İçe aktarma akış dağıtmaz.
+- **Makine dosyası** (`"format": "vmes-makine"`): tek makinenin PLC ayarları, tag'leri ve arıza kodları. Konfigüratörde *Dosyaya aktar* / *Dosyadan yükle* (forma doldurur; kaydetmek kullanıcıdadır; edge kodla eşlenir). Arıza kodu içe aktarma aynı dosyayı kabul eder (duruş nedenleri koduyla eşlenir; bu kurulumda olmayanlar boş kalır). Başka kurulumdaki veya aynı tipteki makineyi kopyalamak içindir.
+- Uç noktalar: `GET /api/admin/tanimlar/export`, `POST /api/admin/tanimlar/import` (`apply=false` önizleme, `apply=true` yazım), `GET /api/machines/{id}/tanim`.
+
 ---
 
 ## 8. Ağ, HUBBOX ve Güvenlik
@@ -428,6 +439,7 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 9 | Karma edge: HUBBOX + doğrudan PLC erişimi — **uygulanıyor (2026-11-26, V008)** | Bkz. §14.1. `edges.kind` (`hubbox` / `local`); sunucudaki Node-RED, PLC'leri doğrudan okuyan "yerel edge" olur; MQTT modu, TLS ve Node-RED kimlik bilgileri global ayar yerine edge türünden gelir. |
 | 10 | PLC arıza kodundan otomatik duruş nedeni — **taslak (2026-11-27)** | Bkz. §14.2. Yeni tag rolü `fault_code`; makineye özel kod → duruş nedeni listesi (`machine_fault_codes`, TIA'dan içe aktarılır); ingestion duruş kaydını açarken kodu yazar ve eşlenmişse nedeni atar (`reason_source = plc`); operatör değiştirebilir. |
 | 11 | UNS topic'i: fabrika / alan / makine — **uygulandı (2026-12-16)** | Bkz. §4. `factory/{alan}/{hat}/{makine}` yerine `{fabrika}/{alan}/{makine}`; hat topic'ten çıktı, heartbeat fabrika başına. Veritabanı değişmedi. Buzdolabı 1 + 2 tek fabrika (`buzdolabi`) altında bölüm bazında (`mekanik-1`, `mekanik-2`) tanımlanır; prod'a boş veritabanıyla geçilir. |
+| 12 | Tanım dosyası — **uygulandı (2026-12-17)** | Bkz. §7.3. Kurulum tanımlarının JSON dışa aktarımı, boş kuruluma doğrulamalı içe aktarma, sıfırlamada otomatik dışa aktarma, makine dosyası. Veritabanı değişmedi. |
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 

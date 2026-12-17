@@ -42,8 +42,9 @@ test-py:
 
 test-api-int:  ## API entegrasyon testleri (MES_TEST veritabanını sıfırlar, geliştirme verisine dokunmaz)
 	DB_RESET=1 DB_SEED=1 MSSQL_DB=MES_TEST docker compose run --rm --build db-migrate
+	DB_RESET=1 MSSQL_DB=MES_EMPTY_TEST docker compose run --rm db-migrate   # tanım dosyası içe aktarma testleri (boş kurulum)
 	docker compose build api
-	docker compose run --rm --no-deps --user root -e MSSQL_DB=MES_TEST -e INTEGRATION=1 -e ADMIN_USERNAME=admin \
+	docker compose run --rm --no-deps --user root -e MSSQL_DB=MES_TEST -e EMPTY_DB=MES_EMPTY_TEST -e INTEGRATION=1 -e ADMIN_USERNAME=admin \
 		-e ADMIN_PASSWORD=AdminPass123 -v "$(CURDIR)/apps/api/tests":/app/tests:ro --entrypoint sh api \
 		-c 'pip install -q --root-user-action=ignore pytest >/dev/null && cd /app && python -m pytest -q -p no:cacheprovider tests/integration'
 

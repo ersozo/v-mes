@@ -12,3 +12,5 @@ backups/
 
 # Sunucuya özel nginx ayarları (örnekler ve README git'te kalır)
 infra/nginx-local/*.conf
+# Tanım dosyaları (scripts/reset-database.sh; IP adresleri ve ağ yapısı içerir)
+/tanimlar/

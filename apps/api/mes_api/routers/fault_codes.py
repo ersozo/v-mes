@@ -16,12 +16,12 @@ from typing import Annotated
 
 import pymssql
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from mes_api.db import execute, fetch_all, fetch_one
 from mes_api.deps import any_user, can_configure, get_db
-from mes_api.fault_codes import GROUP_MAX, INT_MAX, INT_MIN, MAX_CODES, TEXT_MAX, merge, parse_code_rows
+from mes_api.fault_codes import GROUP_MAX, INT_MAX, INT_MIN, MAX_CODES, TEXT_MAX, ImportedCode, ParseResult, merge, parse_code_rows
 from mes_api.oee.window import iso
 from mes_api.plc import AddressError, parse_s7_address
 from mes_api.plc_import import MAX_BYTES, read_text, read_xlsx
@@ -204,17 +204,23 @@ async def import_fault_codes(
     """Dosyadaki kodları makinenin mevcut listesiyle birleştirip önizleme döner. Hiçbir şey kaydedilmez."""
     if file is None and not text:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Bir dosya yükleyin veya metin yapıştırın")
+    machine_file = None
+    rows: list[list[object]] = []
     if file is not None:
         data = await file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Dosya en fazla 2 MB olabilir")
-        try:
-            if (file.filename or "").lower().endswith((".xlsx", ".xlsm")) or data[:2] == b"PK":
-                rows = await run_in_threadpool(read_xlsx, data)
-            else:
-                rows = read_text(data.decode("utf-8-sig", errors="replace"))
-        except Exception:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Dosya okunamadı; .xlsx veya .csv olmalı")
+        if (file.filename or "").lower().endswith(".json") or data.lstrip()[:1] == b"{":
+            machine_file = _read_machine_file(data)
+        else:
+            try:
+                if (file.filename or "").lower().endswith((".xlsx", ".xlsm")) or data[:2] == b"PK":
+                    rows = await run_in_threadpool(read_xlsx, data)
+                else:
+                    rows = read_text(data.decode("utf-8-sig", errors="replace"))
+            except Exception:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                    "Dosya okunamadı; .xlsx, .csv veya V-MES makine dosyası (.json) olmalı")
     else:
         if len(text or "") > MAX_BYTES:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Metin çok uzun")
@@ -224,10 +230,38 @@ async def import_fault_codes(
         _require_machine(conn, machine_id)
         existing = [{k: c[k] for k in ("code", "plc_text", "plc_group", "bit_address", "reason_id", "counts_as_stop")}
                     for c in _codes(conn, machine_id)]
-        parsed = parse_code_rows(rows, _alarm_tags(conn, machine_id), _reason_lookup(conn))
+        reasons = _reason_lookup(conn)
+        parsed = _machine_file_codes(machine_file, reasons) if machine_file else parse_code_rows(rows, _alarm_tags(conn, machine_id), reasons)
         return merge(existing, parsed)
 
     return await run_in_threadpool(run)
+
+
+def _read_machine_file(data: bytes):
+    from mes_api.tanimlar.model import MakineDosyasi   # döngüsel içe aktarmayı önler (model bu modülün FaultCodeIn'ini kullanır)
+
+    try:
+        return MakineDosyasi.model_validate_json(data)
+    except ValidationError as exc:
+        first = exc.errors(include_url=False)[0]
+        where = ".".join(str(x) for x in first["loc"])
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            f"V-MES makine dosyası okunamadı ({where}: {first['msg'].removeprefix('Value error, ')})")
+
+
+def _machine_file_codes(doc, reasons: dict[str, int]) -> ParseResult:
+    """Makine dosyasındaki kod listesi; duruş nedenleri koduyla bu kurulumdaki nedenlere eşlenir."""
+    out = ParseResult()
+    missing: set[str] = set()
+    for i, f in enumerate(doc.machine.fault_codes, start=1):
+        reason_id = reasons.get(f.reason.strip().lower()) if f.reason else None
+        if f.reason and reason_id is None:
+            missing.add(f.reason)
+        out.rows.append(ImportedCode(code=f.code, plc_text=f.plc_text, plc_group=f.plc_group, bit_address=f.bit_address,
+                                     reason_id=reason_id, counts_as_stop=f.counts_as_stop, has_reason=reason_id is not None, line=i))
+    if missing:
+        out.warnings.append(f"Bu kurulumda olmayan duruş nedenleri boş bırakıldı: {', '.join(sorted(missing))}")
+    return out
 
 
 @router.get("/{machine_id}/fault-codes.xlsx", dependencies=[Depends(any_user)])

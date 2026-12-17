@@ -1,11 +1,11 @@
 // PLC konfigüratörü (Zero-Code): hiyerarşi ağacı, makine + tag düzenleme (anlık doğrulama), Node-RED önizleme/deploy.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Factory, FileSpreadsheet, History, LayoutGrid, PlugZap, Plus, Rocket, Rows3, Settings2, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Copy, Cpu, Download, Factory, FileSpreadsheet, FileUp, History, LayoutGrid, PlugZap, Plus, Rocket, Rows3, Settings2, Trash2, XCircle } from "lucide-react";
 import { FaultCodesCard } from "../components/FaultCodes";
 import { ImportTagsDialog } from "../components/ImportTags";
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, Checkbox, Dialog, Empty, ErrorBox, Field, Input, PageHeader, Select, Spinner, Table, cn } from "../components/ui";
-import { api } from "../lib/api";
+import { api, download } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { dateTime, num } from "../lib/format";
 import { EDGE_KIND_LABEL } from "../lib/types";
@@ -304,6 +304,16 @@ function LineForm({ id, areaId, data, onSaved, onDeleted }: {
   );
 }
 
+/** V-MES makine dosyasının makine bloğu (api: mes_api/tanimlar/model.py MachineDoc) */
+interface MachineFile {
+  code: string;
+  state_source: "tag" | "counter";
+  counter_idle_seconds: number;
+  scrap_source: "plc" | "manual";
+  plc: { edge: string; host: string; port: number; rack: number; slot: number; poll_ms: number; tags: Tag[] } | null;
+  fault_codes: unknown[];
+}
+
 const emptyPlc: PlcConfig = { protocol: "s7", edge_id: null, host: "", port: 102, rack: 0, slot: 1, poll_ms: 1000, tags: [{ name: "total_count", address: "DB1,DINT0", role: "total_count", unit: "pcs" }] };
 
 interface Validation {
@@ -323,6 +333,33 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
   const [plc, setPlc] = useState<PlcConfig>(emptyPlc);
   const [validation, setValidation] = useState<Validation | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [fileNote, setFileNote] = useState<{ ok: boolean; lines: string[] } | null>(null);
+
+  /** V-MES makine dosyası (başka kurulumdan veya aynı tip makineden): PLC ayarları ve tag'ler forma dolar; kaydetmek kullanıcıda. */
+  const loadMachineFile = async (f: File) => {
+    try {
+      const doc = JSON.parse(await f.text()) as { format?: string; version?: number; machine?: MachineFile };
+      if (doc.format !== "vmes-makine" || doc.version !== 1 || !doc.machine) {
+        throw new Error(doc.format === "vmes-tanimlar" ? "Bu bir kurulum tanım dosyası; Tanımlar → Tanım dosyası'ndan içe aktarılır" : "V-MES makine dosyası değil");
+      }
+      const src = doc.machine;
+      const lines = [`${src.code} makinesinin dosyası yüklendi. Gözden geçirip kaydedin.`];
+      setM((cur) => ({ ...cur, state_source: src.state_source, counter_idle_seconds: src.counter_idle_seconds, scrap_source: src.scrap_source }));
+      if (src.plc) {
+        const edge = (edges.data ?? []).find((e) => e.code === src.plc!.edge);
+        if (!edge) lines.push(`Dosyadaki edge "${src.plc.edge}" bu kurulumda yok; edge'i seçin.`);
+        setPlc((cur) => ({ ...cur, edge_id: edge?.id ?? cur.edge_id, host: src.plc!.host, port: src.plc!.port, rack: src.plc!.rack,
+          slot: src.plc!.slot, poll_ms: src.plc!.poll_ms, tags: src.plc!.tags }));
+        lines.push(`${src.plc.tags.length} tag ve bağlantı ayarları forma alındı (IP: ${src.plc.host}).`);
+      }
+      if (src.fault_codes.length > 0) {
+        lines.push(`Dosyada ${src.fault_codes.length} arıza/alarm kodu var: makineyi kaydettikten sonra "Arıza kodları" kartında İçe aktar ile aynı dosyayı yükleyin.`);
+      }
+      setFileNote({ ok: true, lines });
+    } catch (e) {
+      setFileNote({ ok: false, lines: [e instanceof SyntaxError ? "Dosya geçerli bir JSON değil" : (e as Error).message] });
+    }
+  };
 
   useEffect(() => {
     if (!detail.data) return;
@@ -508,7 +545,27 @@ function MachineForm({ id, lineId, data, onSaved, onDeleted }: { id: number | nu
           <Button size="sm" variant="ghost" icon={<Copy className="size-4" />} onClick={() => setCopyOpen(true)}>
             Başka makineden kopyala
           </Button>
+          <label className="inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-lg px-3 text-[13px] font-medium text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent">
+            <FileUp className="size-4" /> Dosyadan yükle
+            <input type="file" accept=".json,application/json" className="sr-only" aria-label="Makine dosyası"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void loadMachineFile(f); }} />
+          </label>
+          {id !== null && (
+            <Button size="sm" variant="ghost" icon={<Download className="size-4" />} title="PLC ayarları, tag'ler ve arıza kodları (başka kurulumda veya aynı tip makinede kullanmak için)"
+              onClick={() => void download(`/api/machines/${id}/tanim`, `vmes-makine-${m.code}.json`)}>
+              Dosyaya aktar
+            </Button>
+          )}
         </div>
+        {fileNote && (
+          <ul className="mt-2 space-y-1 text-[13px]" role="status">
+            {fileNote.lines.map((l) => (
+              <li key={l} className={cn("flex gap-2", fileNote.ok ? "text-ink-2" : "text-danger")}>
+                {fileNote.ok ? <FileUp className="mt-0.5 size-4 shrink-0 text-muted" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />}{l}
+              </li>
+            ))}
+          </ul>
+        )}
         <PlcTestPanel plc={plc} edges={edges.data ?? []} />
         <ImportTagsDialog open={importOpen} onClose={() => setImportOpen(false)} existing={plc.tags}
           onImport={(tags, mode) => setPlc({ ...plc, tags: mode === "replace" ? tags : [...plc.tags.filter((t) => t.name || t.address), ...tags] })} />

@@ -257,6 +257,35 @@ test.describe("edge ve içe aktarma", () => {
   });
 });
 
+test.describe("tanım dosyası", () => {
+  test("tanımlar dışa aktarılır; dolu kuruluma içe aktarma önizlemede engellenir", async ({ page }) => {
+    await login(page);
+    await page.goto("/definitions?tab=file");
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Tanımları dışa aktar" }).click()]);
+    expect(dl.suggestedFilename()).toMatch(/^vmes-tanimlar-\d{8}-\d{4}\.json$/);
+    const path = await dl.path();
+    const doc = JSON.parse(await (await import("node:fs/promises")).readFile(path, "utf8"));
+    expect(doc.format).toBe("vmes-tanimlar");
+
+    await page.getByLabel("Tanım dosyası").setInputFiles(path);
+    await expect(page.getByRole("cell", { name: "Makine", exact: true })).toBeVisible();
+    await expect(page.getByText(/Kurulum boş değil/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "İçe aktar", exact: true })).toHaveCount(0);
+  });
+
+  test("makine dosyası dışa aktarılır ve PLC formuna yüklenir", async ({ page }) => {
+    await login(page);
+    await page.goto("/configurator");
+    await page.getByRole("button", { name: "cnc-01" }).click();
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Dosyaya aktar" }).click()]);
+    expect(dl.suggestedFilename()).toBe("vmes-makine-cnc-01.json");
+    await page.getByLabel("Makine dosyası").setInputFiles(await dl.path());
+    await expect(page.getByText("cnc-01 makinesinin dosyası yüklendi. Gözden geçirip kaydedin.")).toBeVisible();
+    await expect(page.getByText(/tag ve bağlantı ayarları forma alındı/)).toBeVisible();
+    await expect(page.getByText("Geçerli")).toBeVisible();
+  });
+});
+
 test.describe("raporlar", () => {
   test("grafik türü URL'de saklanır, tablo görünümü ve tema çalışır", async ({ page }) => {
     await login(page);

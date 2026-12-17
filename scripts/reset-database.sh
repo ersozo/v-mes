@@ -1,6 +1,8 @@
 #!/bin/sh
-# Veritabanını KALICI olarak siler (boş veritabanıyla yeniden kurulum için; ör. aşama 8 geçişi, KURULUM-UBUNTU.md §8.1).
+# Veritabanını KALICI olarak siler (boş veritabanıyla yeniden kurulum için; KURULUM-UBUNTU.md §8.3).
 # Önce yedek alın (scripts/backup.sh). Silmeden önce veritabanı adının yazılması istenir.
+# Silmeden önce tanımlar ./tanimlar/ altına dışa aktarılır (içe aktarma: Yönetim → Tanım dosyası);
+# dışa aktarma başarısız olursa silinmez (SKIP_EXPORT=1 ile atlanabilir).
 # Ardından: mes run --rm db-migrate && mes up -d --build
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,6 +16,24 @@ read -r answer
 if [ "$answer" != "$DB" ]; then
   echo "Vazgeçildi; hiçbir şey silinmedi."
   exit 1
+fi
+
+# Tanımları dışa aktar (API konteyneri .env'deki veritabanını okur)
+if [ "${SKIP_EXPORT:-0}" != "1" ]; then
+  if [ "$DB" != "${MSSQL_DB:-MES_DB}" ]; then
+    echo "Not: '$DB' .env'deki veritabanı değil; tanımlar dışa aktarılmadı."
+  else
+    mkdir -p tanimlar
+    OUT="tanimlar/vmes-tanimlar-${DB}-$(date +%Y%m%d-%H%M%S).json"
+    if docker compose exec -T api python -m mes_api.tanimlar export > "$OUT.tmp"; then
+      mv "$OUT.tmp" "$OUT"
+      echo "Tanımlar dışa aktarıldı: $OUT"
+    else
+      rm -f "$OUT.tmp"
+      echo "Tanımlar dışa aktarılamadı (api çalışıyor mu?); hiçbir şey silinmedi. Yine de silmek için: SKIP_EXPORT=1 $0" >&2
+      exit 1
+    fi
+  fi
 fi
 
 # Veritabanına yazan servisleri durdur (bağlantılar kapansın)

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { SitePicker, useSiteParam } from "../components/SitePicker";
 import { CategoryTag, REASON_COLORS, reasonColor } from "../components/state";
+import { TanimDosyasi } from "../components/TanimDosyasi";
 import { Badge, Button, Card, Checkbox, cn, Dialog, ErrorBox, Field, Input, PageHeader, Segmented, Select, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
@@ -11,10 +12,13 @@ import { dayText, todayLocal } from "../lib/format";
 import type { DowntimeReason, HierarchyArea, PlannedStop, PlantSettings, Product, Rate, ReasonColor, Shift, ShiftVersion, WorkPattern } from "../lib/types";
 import { useUrlState } from "../lib/url-state";
 
-type Tab = "products" | "shifts" | "reasons" | "settings";
+type Tab = "products" | "shifts" | "reasons" | "settings" | "file";
 
 export function DefinitionsPage() {
-  const [tab, setTab] = useUrlState<Tab>("tab", "products");
+  const { user } = useAuth();
+  const admin = can(user, "admin");
+  const [rawTab, setTab] = useUrlState<Tab>("tab", "products");
+  const tab = rawTab === "file" && !admin ? "products" : rawTab;
   return (
     <div className="mx-auto max-w-[1200px]">
       <PageHeader
@@ -25,10 +29,11 @@ export function DefinitionsPage() {
             { value: "shifts", label: "Vardiyalar" },
             { value: "reasons", label: "Duruş nedenleri" },
             { value: "settings", label: "Fabrika ayarları" },
+            ...(admin ? [{ value: "file" as const, label: "Tanım dosyası" }] : []),
           ]} />
         }
       />
-      {tab === "products" ? <Products /> : tab === "shifts" ? <Shifts /> : tab === "reasons" ? <Reasons /> : <Settings />}
+      {tab === "products" ? <Products /> : tab === "shifts" ? <Shifts /> : tab === "reasons" ? <Reasons /> : tab === "file" ? <TanimDosyasi /> : <Settings />}
     </div>
   );
 }

@@ -227,8 +227,8 @@ function ImportCodesDialog({ open, machineId, onClose, onApply }: { open: boolea
         {source === "file" ? (
           <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-line p-4 hover:bg-surface-2">
             <FileSpreadsheet className="size-6 text-muted" aria-hidden />
-            <span className="flex-1 text-ink-2">{file ? file.name : "Alarm listesini (.xlsx, .csv) seçin"}</span>
-            <input type="file" accept=".xlsx,.xlsm,.csv,.txt" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <span className="flex-1 text-ink-2">{file ? file.name : "Alarm listesini (.xlsx, .csv) veya V-MES makine dosyasını (.json) seçin"}</span>
+            <input type="file" accept=".xlsx,.xlsm,.csv,.txt,.json" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </label>
         ) : (
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} placeholder="Başlık satırıyla birlikte hücreleri kopyalayıp yapıştırın"
