@@ -105,8 +105,13 @@ test.describe("operatör", () => {
     const token = await apiToken(request);
     const headers = { Authorization: `Bearer ${token}` };
     const machines = await (await request.get("/api/machines", { headers })).json();
-    const downs: { id: number; machine_id: number }[] = await (await request.get("/api/downtimes?unassigned=true&limit=50", { headers })).json();
-    test.skip(downs.length === 0, "nedeni girilmemiş duruş yok");
+    const all: { id: number; machine_id: number; end_ts: string | null; off_plan: boolean }[] =
+      await (await request.get("/api/downtimes?unassigned=true&limit=50", { headers })).json();
+    // Operatör ekranının kuralı: son 24 saatte süren ve vardiya dışında kalmayan duruşlar (stack bir süre kapalı kaldıysa
+    // en yeni duruş günler öncesine ait olabilir; o zaman ekran boştur)
+    const since = Date.now() - 24 * 3600_000;
+    const downs = all.filter((d) => !d.off_plan && (d.end_ts === null || Date.parse(d.end_ts) > since));
+    test.skip(downs.length === 0, "operatör ekranında nedeni girilmemiş duruş yok");
     const target = downs[0]!;
     const machine = machines.find((m: { id: number }) => m.id === target.machine_id);
 
