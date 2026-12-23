@@ -61,8 +61,15 @@ function connect(token: string): void {
     // elle yeniden bağlanılır. Oturum yenilenemezse onAuthChange soketi kapatır.
     if (err.message !== "unauthorized") return;
     const s = socket;
-    const session = await refreshSession();
-    if (session && s && s === socket && !s.active) setTimeout(() => s === socket && !s.active && s.connect(), 2000);
+    const retry = async (): Promise<void> => {
+      if (!s || s !== socket || s.active) return;
+      const session = await refreshSession();
+      if (s !== socket) return;
+      if (session) setTimeout(() => s === socket && !s.active && s.connect(), 2000);
+      // API geçici olarak yanıt vermedi (oturum hâlâ açık): bir süre sonra tekrar dene
+      else if (getAccessToken()) setTimeout(() => void retry(), 10_000);
+    };
+    await retry();
   });
 
   socket.on("snapshot", (snap: { machines: Omit<LiveMachine, "tags" | "tags_ts" | "counts">[]; edges: { edge_id: string; online: boolean; skew_seconds: number | null }[]; telemetry: Record<string, { ts: string; tags: Record<string, number> }> }) => {
@@ -118,6 +125,8 @@ function connect(token: string): void {
 onAuthChange((user, token) => {
   if (user && token) {
     if (!socket) connect(token);
+    // Sunucunun reddettiği soket kendiliğinden denemez; oturum yenilenince yeniden bağlan
+    else if (!socket.connected && !socket.active) socket.connect();
   } else {
     socket?.close();
     socket = null;

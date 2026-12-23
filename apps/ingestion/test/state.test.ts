@@ -123,6 +123,18 @@ describe("durum makinesi — yeniden başlatma ve edge", () => {
     expect(ofType(ev, "downtime_close")).toEqual([{ type: "downtime_close", machineId: 1, start: at(-300), end: at(3) }]);
   });
 
+  it("açılışta 'çalışıyor' aralığıyla birlikte açık kalmış duruşu kapatır (çökme sonrası tutarsız kayıt)", () => {
+    // Çökme anında changeState yazılmış, closeDowntime yazılamamıştı: duruş sonsuza dek açık kalır, makine
+    // bir sonraki duruşunda eski başlangıçla tek bir dev duruş üretirdi.
+    const e = engine(tagMachine);
+    const ev = e.restore([{ machineId: 1, state: "running", since: at(-100) }], [{ machineId: 1, start: at(-400) }]);
+    expect(ev).toEqual([{ type: "downtime_close", machineId: 1, start: at(-400), end: at(-100) }]);
+    expect(e.snapshot()[0]?.downtimeStart).toBeNull();
+    // Sonraki duruş kendi başlangıcıyla açılır
+    const later = feed(e, 1, 0, 100, (s) => ({ running: s < 20, countIncreased: false }));
+    expect(ofType(later, "downtime_open")).toEqual([{ type: "downtime_open", machineId: 1, start: at(20) }]);
+  });
+
   it("aynı durumu tekrar bildirmez", () => {
     const e = engine(tagMachine);
     e.restore([{ machineId: 1, state: "running", since: at(-100) }], []);

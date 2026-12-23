@@ -99,8 +99,12 @@ export class StateEngine {
     for (const id of this.watchedSince.keys()) if (!this.profiles.has(id)) this.watchedSince.delete(id);
   }
 
-  /** Servis açılışında veritabanındaki açık durum aralıkları ve açık duruşlarla devam eder. */
-  restore(openStates: { machineId: number; state: MachineState; since: Date }[], openDowntimes: { machineId: number; start: Date }[]): void {
+  /**
+   * Servis açılışında veritabanındaki açık durum aralıkları ve açık duruşlarla devam eder.
+   * Açık aralığı "running" iken açık kalmış duruş (çökme: durum yazıldı, duruş kapatılamadı) çalışmaya geçiş
+   * anında kapatılır; dönen olaylar kalıcı hâle getirilmelidir.
+   */
+  restore(openStates: { machineId: number; state: MachineState; since: Date }[], openDowntimes: { machineId: number; start: Date }[]): EngineEvent[] {
     for (const s of openStates) {
       const rt = this.rt(s.machineId);
       rt.state = s.state;
@@ -109,11 +113,16 @@ export class StateEngine {
     for (const d of openDowntimes) {
       this.rt(d.machineId).downtime = { start: d.start, persisted: true };
     }
-    for (const rt of this.runtimes.values()) {
-      if (rt.state && rt.state !== "running" && !rt.downtime && rt.since) {
+    const events: EngineEvent[] = [];
+    for (const [machineId, rt] of this.runtimes) {
+      if (rt.state === "running" && rt.downtime?.persisted && rt.since) {
+        events.push({ type: "downtime_close", machineId, start: rt.downtime.start, end: rt.since });
+        rt.downtime = null;
+      } else if (rt.state && rt.state !== "running" && !rt.downtime && rt.since) {
         rt.downtime = { start: rt.since, persisted: false };
       }
     }
+    return events;
   }
 
   onTelemetry(machineId: number, ts: Date, signals: TelemetrySignals, receivedAt: number): EngineEvent[] {

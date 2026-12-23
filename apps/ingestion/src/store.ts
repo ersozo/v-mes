@@ -90,7 +90,15 @@ export class Store {
     const machines: MachineRecord[] = [];
     const invalid: { code: string; error: string }[] = [];
     for (const row of r.recordset) {
-      const parsed = tagListSchema.safeParse(JSON.parse(row.tags_json));
+      // Bozuk JSON tek makineyi atlatır; fırlatırsa bütün kayıt yüklenemez (açılışta servis hiç başlamaz)
+      let json: unknown;
+      try {
+        json = JSON.parse(row.tags_json);
+      } catch {
+        invalid.push({ code: row.code, error: "tags_json geçerli JSON değil" });
+        continue;
+      }
+      const parsed = tagListSchema.safeParse(json);
       if (!parsed.success) {
         invalid.push({ code: row.code, error: parsed.error.issues.map((i) => i.message).join("; ") });
         continue;

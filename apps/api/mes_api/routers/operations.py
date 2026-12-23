@@ -157,8 +157,12 @@ def start_order(order_id: int, conn: pymssql.Connection = Depends(get_db)) -> di
     if running:
         raise HTTPException(status.HTTP_409_CONFLICT, f'Makinede çalışan iş emri var: {running["order_no"]}. Önce onu duraklatın veya tamamlayın.')
     now = utcnow()
-    execute(conn, """UPDATE dbo.production_orders SET status = 'running', started_at = ISNULL(started_at, %s)
-                     WHERE id = %s AND status IN ('planned', 'paused')""", (now, order_id))
+    # Aynı anda gelen ikinci istek (çift tıklama, iki operatör) burada 0 satır günceller: anlaşılır 409 döner
+    # (aksi hâlde açık çalışma kaydının benzersiz indeksine çarpıp "Bu değere sahip bir kayıt zaten var" derdi).
+    if execute(conn, """UPDATE dbo.production_orders SET status = 'running', started_at = ISNULL(started_at, %s)
+                        WHERE id = %s AND status IN ('planned', 'paused')""", (now, order_id)) != 1:
+        conn.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "İş emri bu sırada başka bir istekle değiştirildi; sayfayı yenileyin")
     execute(conn, "INSERT INTO dbo.production_order_runs (production_order_id, machine_id, start_ts) VALUES (%s, %s, %s)",
             (order_id, order["machine_id"], now))
     conn.commit()

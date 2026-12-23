@@ -33,8 +33,8 @@ install:
 
 test: test-ts test-py   ## Tüm birim testleri
 
-test-ts:
-	$(call NODE_RUN,pnpm install --frozen-lockfile && pnpm -r test)
+test-ts:        ## contracts önce derlenir: ingestion/web testleri derlenmiş paketi (dist) içe aktarır
+	$(call NODE_RUN,pnpm install --frozen-lockfile && pnpm --filter @vmes/contracts build && pnpm -r test)
 
 test-py:
 	$(call PY_TEST,simulator)

@@ -67,6 +67,10 @@ describe("CounterTracker", () => {
     const c = new CounterTracker(10_000);
     expect(c.observe(1, "total_count", -5, t(0))).toEqual({ delta: 0, event: "invalid" });
     expect(c.observe(1, "total_count", 1.5, t(0))).toEqual({ delta: 0, event: "invalid" });
+    // Yanlış adresten okunan LReal: bigint'e sığmaz, sayaç durumu yazımını kilitlerdi
+    expect(c.observe(1, "total_count", 1e300, t(0))).toEqual({ delta: 0, event: "invalid" });
+    expect(c.observe(1, "total_count", 2 ** 53, t(0))).toEqual({ delta: 0, event: "invalid" });
+    expect(c.drain().states).toEqual([]);
   });
 
   it("farkları dakika kovalarına, makine ve role göre toplar", () => {

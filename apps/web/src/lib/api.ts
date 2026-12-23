@@ -66,18 +66,35 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message, body);
 }
 
-/** Refresh çereziyle yeni access token alır; aynı anda gelen çağrılar tek isteği paylaşır. */
+/**
+ * Refresh çerezini kullanan istek sekmeler arasında sırayla yapılır. Refresh token her kullanımda döner ve kullanılmış
+ * token tekrar gelirse sunucu bütün oturumları kapatır (çalınma şüphesi). İki sekme aynı anda (ör. tarayıcı açılışında
+ * geri yüklenen sekmeler) eski çerezle istek atarsa kullanıcı her yerden çıkış yapmış olurdu. Kilit sayesinde ikinci
+ * sekme, birincinin aldığı yeni çerezle istek atar.
+ */
+function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  return locks ? locks.request("vmes-auth-refresh", fn) : fn();
+}
+
+/**
+ * Refresh çereziyle yeni access token alır; aynı anda gelen çağrılar tek isteği paylaşır.
+ * Oturum yalnızca sunucu açıkça reddederse (401/403) kapatılır. Ağ hatası veya 5xx'te (ör. deploy sırasında API yeniden
+ * başlıyor) mevcut oturum korunur ve null döner: sonraki istek yeniden dener; aksi hâlde operatör ekranları her
+ * yeniden başlatmada giriş sayfasına düşerdi.
+ */
 export function refreshSession(): Promise<TokenResponse | null> {
-  refreshing ??= fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin" })
+  refreshing ??= withRefreshLock(() => fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin" }))
     .then(async (res) => {
-      const t = res.ok ? ((await res.json()) as TokenResponse) : null;
-      setSession(t);
-      return t;
-    })
-    .catch(() => {
-      setSession(null);
+      if (res.ok) {
+        const t = (await res.json()) as TokenResponse;
+        setSession(t);
+        return t;
+      }
+      if (res.status === 401 || res.status === 403) setSession(null);
       return null;
     })
+    .catch(() => null)
     .finally(() => {
       refreshing = null;
     });

@@ -78,7 +78,9 @@ export class Ingestor {
     );
     const ingestor = new Ingestor(cfg, store, counters, engine, new FaultTracker(faultWindow(cfg, settings)), log);
     await ingestor.refreshRegistry();
-    engine.restore(await store.loadOpenStates(), await store.loadOpenDowntimes());
+    const repairs = engine.restore(await store.loadOpenStates(), await store.loadOpenDowntimes());
+    if (repairs.length > 0) log.warn({ count: repairs.length }, "çalışan makinede açık kalmış duruş kaydı kapatılıyor (önceki kapanış yarım kalmış)");
+    ingestor.handleEvents(repairs);
     return ingestor;
   }
 

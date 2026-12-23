@@ -86,7 +86,10 @@ export class CounterTracker {
 
   /** Örneği işler; yok sayılan (eski/tekrar) örnekler için null döner. */
   observe(machineId: number, role: CounterRole, value: number, ts: Date, modulus?: number): Observation | null {
-    if (!Number.isInteger(value) || value < 0) {
+    // Tam sayı olmayan, negatif veya güvenli tamsayı aralığını aşan değerler geçersizdir. Üst sınır önemli: LReal sayaç
+    // yanlış adresten okununca 1e300 gibi değerler gelebilir; bu değer counter_state'e (bigint) yazılamaz ve her
+    // flush'ta bütün makinelerin sayaç yazımını düşürür.
+    if (!Number.isSafeInteger(value) || value < 0) {
       return { delta: 0, event: "invalid" };
     }
     const k = key(machineId, role);
