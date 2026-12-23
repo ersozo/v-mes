@@ -90,7 +90,8 @@ JOBS: dict[str, Job] = {
 def run_job(name: str, settings: DbSettings | None = None) -> dict:
     """İşi (kilit alarak) çalıştırır ve sonucu döner. Kilit alınamazsa 'skipped'."""
     job = JOBS[name]
-    with connect(settings) as conn:
+    # Bakım işleri (partition TRUNCATE/MERGE, REORGANIZE) ingestion'ın yazımlarıyla kilit bekleyebilir: vazgeçmesin
+    with connect(settings, lock_timeout=False) as conn:
         conn.autocommit(True)
         lock = fetch_one(conn, """
             DECLARE @r int;

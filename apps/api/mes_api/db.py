@@ -12,13 +12,20 @@ from mes_api.settings import DbSettings
 
 
 @contextmanager
-def connect(settings: DbSettings | None = None) -> Iterator[pymssql.Connection]:
+def connect(settings: DbSettings | None = None, lock_timeout: bool = True) -> Iterator[pymssql.Connection]:
+    """lock_timeout=False: kilit beklemesi sınırsız (bakım işleri; uzun işlemler kilit beklemeli, vazgeçmemeli)."""
     s = settings or DbSettings.from_env()
     conn = pymssql.connect(
         server=s.host, port=str(s.port), user=s.user, password=s.password,
         database=s.database, login_timeout=5, as_dict=True,
+        # FreeTDS'te süreç geneli: bağlantı başına farklı değer verilemez (son açılan bağlantınınki geçerli olur)
+        timeout=s.query_timeout_seconds,
     )
     try:
+        if lock_timeout and s.lock_timeout_seconds > 0:
+            # Oturum düzeyinde; commit'ten sonra da geçerli. Aşılınca 1222 hatası (errors.py → 503)
+            with conn.cursor() as cur:
+                cur.execute(f"SET LOCK_TIMEOUT {int(s.lock_timeout_seconds) * 1000}")
         yield conn
     finally:
         conn.close()

@@ -21,15 +21,27 @@ class DbSettings:
     database: str
     user: str
     password: str
+    # Takılan bir sorgu API'nin iş parçacığını süresiz tutmasın (hepsi tükenirse API bütünüyle yanıt vermez):
+    # lock_timeout_seconds: kilit beklemesinin sınırı (SQL Server SET LOCK_TIMEOUT; bağlantıya özel; 0 = sınırsız).
+    # query_timeout_seconds: istemci tarafı sorgu zaman aşımı (FreeTDS; SÜREÇ GENELİ, bağlantıya özel verilemez;
+    #   kopmuş bağlantı için emniyet ağı; bakım işlerini de kapsadığı için uzun tutulur; 0 = sınırsız).
+    lock_timeout_seconds: int = 30
+    query_timeout_seconds: int = 600
 
     @classmethod
     def from_env(cls) -> DbSettings:
+        lock_timeout = int(_env("DB_LOCK_TIMEOUT_SECONDS", "30"))
+        query_timeout = int(_env("DB_QUERY_TIMEOUT_SECONDS", "600"))
+        if lock_timeout < 0 or query_timeout < 0:
+            raise RuntimeError("DB_LOCK_TIMEOUT_SECONDS ve DB_QUERY_TIMEOUT_SECONDS 0 (sınırsız) veya pozitif olmalı")
         return cls(
             host=_env("MSSQL_HOST", "localhost"),
             port=int(_env("MSSQL_PORT", "1433")),
             database=_env("MSSQL_DB", "MES_DB"),
             user=_env("MSSQL_APP_USER"),
             password=_env("MSSQL_APP_PASSWORD"),
+            lock_timeout_seconds=lock_timeout,
+            query_timeout_seconds=query_timeout,
         )
 
 
