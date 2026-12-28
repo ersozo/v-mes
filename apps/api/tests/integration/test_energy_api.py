@@ -4,6 +4,7 @@ import json
 
 from conftest import default_edge_id, default_site_id, make_line_and_machine, make_site, unique
 from mes_api.flows import service
+from mes_api.flows.repository import load_meter_specs
 from mes_api.jobs import run_job
 
 
@@ -161,3 +162,36 @@ def test_reactive_limits_are_settings(client, admin):
     assert client.get("/api/energy/report?preset=today", headers=admin).json()["limits"] == {"inductive": 0.33, "capacitive": 0.2}
     assert client.patch("/api/settings", headers=admin, json={"energy_inductive_limit_pct": 0}).status_code == 422
     client.patch("/api/settings", headers=admin, json={"energy_inductive_limit_pct": 20, "energy_capacitive_limit_pct": 15})
+
+
+def test_energy_suite_layout(client, admin, db):
+    base = {"layout": "energy_suite", "db_number": 120, "db_offset": 2408}
+    assert make(client, admin, **base).status_code == 422   # birimler zorunlu
+    units = {"energy_unit": "Wh", "power_unit": "W"}
+    r = make(client, admin, **base, **units, status_ok=0, energy_address="db120,lr2538")
+    assert r.status_code == 201, r.text
+    m = r.json()
+    assert (m["db_offset"], m["status_ok"], m["energy_address"]) == (2408, 0, "DB120,LREAL2538")
+    # Aynı DB'de başka ofset ayrı analizördür; aynı ofset değildir
+    assert make(client, admin, host=m["host"], **{**base, "db_offset": 3000}, **units).status_code == 201
+    assert make(client, admin, host=m["host"], **base, **units).status_code == 409
+    for bad in ({"db_offset": 2409}, {"db_offset": 65500}, {"energy_address": "DB120,REAL4"}, {"energy_address": "x"}):
+        assert make(client, admin, **{**base, **units, **bad}).status_code == 422, bad
+    url = f"/api/energy/meters/{m['id']}"
+    assert client.patch(url, headers=admin, json={"energy_unit": None}).status_code == 422
+    p = client.patch(url, headers=admin, json={"db_number": 5000, "status_ok": None, "energy_address": None}).json()
+    assert (p["db_number"], p["db_offset"], p["status_ok"], p["energy_address"]) == (5000, 2408, None, None)
+    db.commit()
+    spec = next(s for s in load_meter_specs(db) if s.code == m["code"])
+    assert dict((t.name, t.address) for t in spec.tags)["e_active_import"] == "DB5000,LREAL2520"
+    # Ölçümler 0 ve status hata bildirmiyorsa analizör kapalıdır; status hata bildiriyorsa okunamıyordur
+    with db.cursor() as cur:
+        cur.execute("INSERT INTO dbo.energy_meter_status (meter_id, plc_online, comm_ok, error_code, last_seen_ts) VALUES (%s, 1, 0, 0, SYSUTCDATETIME())", (m["id"],))
+        db.commit()
+        assert client.get(url, headers=admin).json()["state"] == "off"
+        cur.execute("UPDATE dbo.energy_meter_status SET error_code = 32771 WHERE meter_id = %s", (m["id"],))
+        db.commit()
+        assert client.get(url, headers=admin).json()["state"] == "comm_error"
+    # V-MES düzenine dönünce Energy Suite alanları temizlenir
+    v = client.patch(url, headers=admin, json={"layout": "vmes", "db_offset": 0}).json()
+    assert v["layout"] == "vmes" and v["energy_unit"] is None and v["power_unit"] is None

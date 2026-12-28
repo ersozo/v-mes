@@ -7,6 +7,7 @@ Kontrol API'si (geliştirme/test için, varsayılan port 8090):
     POST /machines/{code}/reset-counters    → sayaç sıfırlanması
     POST /machines/{code}/disconnect?seconds=20 → S7 sunucusunu geçici olarak kapat
     POST /machines/{code}/meter-error?seconds=60 → PLC enerji analizörünü okuyamaz (CommOk = 0)
+    POST /machines/{code}/meter-off?seconds=60   → makine ve analizör enerjisiz (yalnızca energy_suite düzeni)
 
 "meters" altındaki fabrika analizörleri de aynı uç noktalarda görünür (makine olmayan, yalnızca DB_Energy'si olan PLC).
 """
@@ -28,7 +29,7 @@ import snap7
 import yaml
 from snap7.type import SrvArea
 
-from simulator.energy import ENERGY_DB_SIZE, EnergyConfig, EnergyModel
+from simulator.energy import EnergyConfig, EnergyModel
 from simulator.model import DB_SIZE, MachineConfig, MachineModel, ProcessSignal
 
 log = logging.getLogger("simulator")
@@ -39,7 +40,7 @@ class SimulatedPlc:
     def __init__(self, model: MachineModel, energy: EnergyModel | None = None) -> None:
         self.model = model
         self.energy = energy
-        self.energy_db = bytearray(ENERGY_DB_SIZE)
+        self.energy_db = bytearray(energy.config.db_size if energy else 0)
         self.db = bytearray(DB_SIZE)
         self.lock = threading.Lock()
         self.server: snap7.Server | None = None
@@ -157,6 +158,8 @@ def make_handler(plcs: dict[str, SimulatedPlc]) -> type[BaseHTTPRequestHandler]:
                     plc.model.reset_counters()
                 elif action == "meter-error" and plc.energy is not None:
                     plc.energy.comm_error(seconds or 60)
+                elif action == "meter-off" and plc.energy is not None and plc.energy.config.layout == "energy_suite":
+                    plc.energy.power_off(seconds or 60)
                 elif action != "disconnect":
                     self._send(400, {"error": f"bilinmeyen işlem: {action}"})
                     return

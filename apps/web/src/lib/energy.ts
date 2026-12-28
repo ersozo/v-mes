@@ -1,6 +1,9 @@
 // Enerji analizörleri: tipler ve anlık değerlerden türetilen göstergeler (ARCHITECTURE §14.3).
 
-export type MeterState = "ok" | "plc_offline" | "comm_error" | "stale" | "no_data" | "inactive";
+export type MeterState = "ok" | "plc_offline" | "comm_error" | "off" | "stale" | "no_data" | "inactive";
+
+/** vmes: DB_Energy (EnergyMeter.scl); energy_suite: PLC'deki hazır EnS_typeEnergyAdv yapısı */
+export type MeterLayout = "vmes" | "energy_suite";
 
 export interface EnergyMeter {
   id: number;
@@ -25,6 +28,13 @@ export interface EnergyMeter {
   poll_ms: number;
   db_number: number;
   meter_index: number;
+  db_offset: number;
+  layout: MeterLayout;
+  /** Birimler, status ve endeks adresi yalnızca energy_suite düzeninde */
+  energy_unit: "Wh" | "kWh" | null;
+  power_unit: "W" | "kW" | null;
+  status_ok: number | null;
+  energy_address: string | null;
   state: MeterState;
   error_code: number | null;
   last_seen_ts: string | null;
@@ -72,6 +82,18 @@ export function unbalance(phases: (number | null | undefined)[]): number | null 
   const v = phases as number[];
   const mean = v.reduce((a, b) => a + b, 0) / v.length;
   return mean > 0 ? Math.max(...v.map((x) => Math.abs(x - mean))) / mean : null;
+}
+
+/** TIA biçiminde word: 16#80C8 */
+export const hexWord = (v: number) => `16#${v.toString(16).toUpperCase().padStart(4, "0")}`;
+
+/** Word girişi: 16#80C8, 0x80C8 veya ondalık. Boş → null, okunamayan → undefined. */
+export function parseWord(text: string): number | null | undefined {
+  const t = text.trim();
+  if (!t) return null;
+  const hex = /^(?:16#|0x)([0-9a-f]{1,4})$/i.exec(t);
+  const v = hex ? parseInt(hex[1]!, 16) : /^\d{1,5}$/.test(t) ? Number(t) : NaN;
+  return v <= 0xffff ? v : undefined;
 }
 
 const MIN = 60_000;

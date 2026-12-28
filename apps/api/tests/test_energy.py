@@ -68,3 +68,44 @@ NOW = datetime(2026, 12, 25, 12)
 ])
 def test_meter_state(args, expected):
     assert meter_state(*args, NOW) == expected
+
+
+def test_meter_state_off_only_replaces_comm_error():
+    assert meter_state(True, 5000, True, False, NOW, None, NOW, zero_means_off=True) == "off"
+    assert meter_state(True, 5000, False, False, NOW, None, NOW, zero_means_off=True) == "plc_offline"
+    assert meter_state(True, 5000, True, True, NOW, NOW, NOW, zero_means_off=True) == "ok"
+
+
+def suite(**kw) -> MeterSpec:
+    return MeterSpec(**{**meter("s").__dict__, "db_number": 120, "db_offset": 2408, "layout": "energy_suite",
+                        "energy_unit": "Wh", "power_unit": "W", **kw})
+
+
+def test_energy_suite_addresses_match_plc():
+    """Ofsetler sahadaki DB_AXIS_PARAMETRE_READ (DB120) ile aynı: yapı 2408'den başlar."""
+    a = {t.name: t.address for t in suite().tags}
+    assert a["u_l1n"] == "DB120,REAL2408" and a["u_l31"] == "DB120,REAL2428"
+    assert a["i_l1"] == "DB120,REAL2432" and a["frequency"] == "DB120,REAL2444"
+    assert a["s_l1"] == "DB120,REAL2464" and a["s_total"] == "DB120,REAL2476"
+    assert a["p_l1"] == "DB120,REAL2480" and a["p_total"] == "DB120,REAL2492"
+    assert a["q_l1"] == "DB120,REAL2496" and a["q_total"] == "DB120,REAL2508"
+    assert a["e_active_import"] == "DB120,LREAL2520" and a["e_reactive_q1"] == "DB120,LREAL2528" and a["status"] == "DB120,WORD2536"
+    other = {t.name: t.address for t in suite(db_number=5000, db_offset=0, energy_address="DB5000,LREAL130").tags}
+    assert other["p_total"] == "DB5000,REAL84" and other["e_active_import"] == "DB5000,LREAL130"
+
+
+def test_offset_applies_to_vmes_layout():
+    assert dict(meter_addresses(5000, 2, 400))["p_total"] == "DB5000,REAL616"
+
+
+def _func(m: MeterSpec) -> str:
+    return next(n["func"] for n in build_managed_flows([], "edge-01", meters=[m]) if n["type"] == "function" and n["name"].endswith("telemetry"))
+
+
+def test_energy_suite_function_units_and_status():
+    f = _func(suite())
+    assert "const POWER = 1;" in f and "const ENERGY = 0.1;" in f and "const STATUS_OK = null;" in f
+    f = _func(suite(energy_unit="kWh", power_unit="kW", status_ok=0))
+    assert "const POWER = 1000;" in f and "const ENERGY = 100;" in f and "const STATUS_OK = 0;" in f
+    vmes = _func(meter("a"))
+    assert "STATUS_OK" not in vmes and "LREAL" not in vmes

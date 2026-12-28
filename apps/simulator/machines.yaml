@@ -58,3 +58,7 @@ meters:
   - code: ana-pano
     port: 10205
     energy: { db: 100, idle_kw: 350, running_kw: 350, power_factor: 0.93, initial_kwh: 9623988 }
+  # Energy Suite yapısı (EnS_typeEnergyAdv) başka bir DB'nin ortasında
+  - code: ust-panel
+    port: 10206
+    energy: { db: 120, layout: energy_suite, offset: 2408, idle_kw: 40, running_kw: 40, power_factor: 0.88, initial_kwh: 512345 }

@@ -20,7 +20,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-from mes_api.energy import meter_addresses
+from mes_api.energy import Layout, meter_addresses
 from mes_api.plc import parse_s7_address
 
 PAYLOAD_VERSION = 1
@@ -69,7 +69,7 @@ class LineSpec:
 
 @dataclass(frozen=True)
 class MeterSpec:
-    """Enerji analizörü: PLC'deki DB_Energy.Meter[index]."""
+    """Enerji analizörü: PLC'deki DB_Energy.Meter[index] veya Energy Suite yapısı."""
 
     code: str
     name: str
@@ -84,10 +84,17 @@ class MeterSpec:
     poll_ms: int
     db_number: int
     meter_index: int
+    db_offset: int = 0
+    layout: Layout = "vmes"
+    energy_unit: str | None = None
+    power_unit: str | None = None
+    status_ok: int | None = None
+    energy_address: str | None = None
 
     @property
     def tags(self) -> tuple[TagSpec, ...]:
-        return tuple(TagSpec(name, address) for name, address in meter_addresses(self.db_number, self.meter_index))
+        return tuple(TagSpec(name, address) for name, address in meter_addresses(
+            self.db_number, self.meter_index, self.db_offset, self.layout, self.energy_address))
 
 
 def node_id(*parts: object) -> str:
@@ -342,14 +349,48 @@ return {{ topic: {_js(topic)}, qos: 1, retain: true, payload }};
 """
 
 
+_METER_VALUES_JS = """const values = {};
+for (const [k, v] of Object.entries(msg.payload || {})) {
+    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") values[k] = v;
+}
+"""
+
+
+def _energy_suite_js(m: MeterSpec) -> str:
+    """Energy Suite yapısını DB_Energy alanlarına çevirir.
+
+    Yapıda comm_ok ve update_count yoktur: comm_ok status değerinden, update_count ölçümlerin son değişme zamanından
+    üretilir (PLC analizörü okuyamayınca değerler donar). Gerilim ve frekansın hepsi 0 ise ölçüm geçerli sayılmaz.
+    """
+    lreals = [{"name": t.name, "round": False} for t in m.tags if parse_s7_address(t.address).type == "LREAL"]
+    return f"""{lreal_js(lreals)}const STATUS_OK = {_js(m.status_ok)};
+const POWER = {1000 if m.power_unit == "kW" else 1};
+const ENERGY = {100 if m.energy_unit == "kWh" else 0.1}; // → 0,01 kWh
+const values = {{}};
+const raw = msg.payload || {{}};
+for (const [k, v] of Object.entries(raw)) {{
+    if (k === "status" || typeof v !== "number" || !Number.isFinite(v)) continue;
+    if (k.startsWith("e_")) {{ if (v >= 0) values[k] = Math.round(v * ENERGY); }}
+    else values[k] = /^[pqs]_/.test(k) ? v * POWER : v;
+}}
+if (typeof raw.status !== "number") return null;
+const signature = JSON.stringify(values);
+if (context.get("signature") !== signature) {{
+    context.set("signature", signature);
+    context.set("changed", Date.now());
+}}
+const alive = Object.entries(values).some(([k, v]) => (k.startsWith("u_") || k === "frequency") && v !== 0);
+values.comm_ok = alive && (STATUS_OK === null || raw.status === STATUS_OK);
+values.enabled = true;
+values.error_code = raw.status;
+values.update_count = context.get("changed");
+"""
+
+
 def _meter_func(m: MeterSpec, base: str) -> str:
     online_key = _js(_online_key(f"{base}/status"))
     return f"""// Otomatik üretildi — elle düzenlemeyin (MES akış üreticisi).
-const values = {{}};
-for (const [k, v] of Object.entries(msg.payload || {{}})) {{
-    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") values[k] = v;
-}}
-if (values.comm_ok === undefined || values.enabled === undefined || values.update_count === undefined) return null;
+{_METER_VALUES_JS if m.layout == "vmes" else _energy_suite_js(m)}if (values.comm_ok === undefined || values.enabled === undefined || values.update_count === undefined) return null;
 const ts = new Date().toISOString();
 const out = [{{ topic: {_js(base + "/telemetry")}, qos: 1, retain: false,
     payload: {{ v: {PAYLOAD_VERSION}, meter_code: {_js(m.code)}, ts, values }} }}];

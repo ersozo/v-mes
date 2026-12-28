@@ -8,6 +8,7 @@
 --   DB1.DBD16 REAL  (proses değeri 2)
 --   DB1.DBX20.0… BOOL istasyon koşu bitleri (yalnızca montaj-01: 5 seri istasyon)
 --   DB100      DB_Energy (docs/plc/EnergyMeter.scl): cnc-01 (10201) ve ana-pano (10205)
+--   DB120      Energy Suite yapısı (kW, kWh), ofset 2408; totalIndeks LREAL2538: ust-panel (10206)
 --   DB1.DBW24…30 Array[0..3] of WORD alarm bitleri (cnc-01'de "alarm_bits" tag'i; kod listesi aşağıda)
 
 SET NOCOUNT ON;
@@ -237,6 +238,10 @@ CROSS JOIN (SELECT MIN(id) AS id FROM dbo.sites) s
 JOIN dbo.edges e ON e.code = 'edge-01'
 LEFT JOIN dbo.machines m ON m.code = v.machine_code
 WHERE NOT EXISTS (SELECT 1 FROM dbo.energy_meters x WHERE x.code = v.code);
+INSERT INTO dbo.energy_meters (site_id, code, name, model, edge_id, host, port, db_number, db_offset, layout, energy_unit, power_unit, energy_address, sort_order)
+SELECT s.id, 'ust-panel', N'Üst Panel Hattı', N'Siemens Energy Suite', e.id, 'simulator', 10206, 120, 2408, 'energy_suite', 'kWh', 'kW', 'DB120,LREAL2538', 3
+FROM (SELECT MIN(id) AS id FROM dbo.sites) s JOIN dbo.edges e ON e.code = 'edge-01'
+WHERE NOT EXISTS (SELECT 1 FROM dbo.energy_meters x WHERE x.code = 'ust-panel');
 UPDATE c SET parent_id = p.id FROM dbo.energy_meters c JOIN dbo.energy_meters p ON p.code = 'ana-pano'
-WHERE c.code = 'cnc-01-enerji' AND c.parent_id IS NULL;
+WHERE c.code IN ('cnc-01-enerji', 'ust-panel') AND c.parent_id IS NULL;
 GO
