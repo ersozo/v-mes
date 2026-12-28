@@ -48,11 +48,13 @@ Altyapı kurulduktan ve HUBBOX hazırsa 5–10. adımlar toplam 15–20 dakika s
 
 ## 1. PLC hazırlığı (TIA Portal)
 
+> **Yeni makine veya programına girilen makine:** V-MES sinyalleri standart arayüz DB'sinde toplanır: `DB5000 "MES_Arayuz"`, kaynak dosyaları hazır. Kurallar, adresler ve programcı kontrol listesi: [PLC-ARAYUZ-STANDARDI.md](PLC-ARAYUZ-STANDARDI.md). Bu durumda 4. adımdaki sorular standartla zaten yanıtlanmıştır. Aşağıdaki maddeler mevcut DB'lerin doğrudan okunduğu eski makineler için de geçerlidir.
+
 - [ ] **PUT/GET erişimi açık:** CPU özellikleri → *Protection & Security* → *Connection mechanisms* → **"Permit access with PUT/GET communication from remote partner"**.
 - [ ] **Okunacak DB optimize edilmemiş:** DB özellikleri → *Attributes* → **"Optimized block access" kapalı**. DB editöründe **"Offset" sütunu görünüyorsa** DB optimize edilmemiştir.
 - [ ] **Sayaçlar uygun tipte:** üretim/hurda sayaçları **DInt, UDInt, DWord, Word, UInt veya LReal** olmalı. Int (işaretli 16 bit) taşınca negatife düşer ve sıfırlanmadan ayırt edilemez. 16 bit sayaçların 65.535 → 0 taşması sistemde kayıpsız hesaplanır. LReal sayaç en yakın tam sayıya yuvarlanarak okunur. Real (32 bit) sayaç kabul edilmez: ~16,7 milyondan sonra +1 artışları kaybolur.
 
-> **Mevcut DB optimize edilmişse:** mevcut bloklara dokunmadan, yalnızca MES'in okuyacağı optimize edilmemiş ayrı bir DB (ör. `DB100 "MES_Interface"`) oluşturulup ilgili değerler PLC programında buraya kopyalanabilir. PLC'ye yükleme gerektirir; otomasyon ekibiyle planlayın.
+> **Mevcut DB optimize edilmişse:** mevcut bloklara dokunmadan standart arayüz DB'si (`DB5000 "MES_Arayuz"`, [PLC-ARAYUZ-STANDARDI.md](PLC-ARAYUZ-STANDARDI.md)) eklenip ilgili değerler PLC programında buraya kopyalanır. PLC'ye yükleme gerektirir; otomasyon ekibiyle planlayın.
 
 **Dışa aktarma:** İçe aktarma için DB'nin ad / veri tipi / ofset bilgisi gerekir. En kolayı: DB'yi açın → **Print** → yazıcı olarak *Microsoft Print to PDF* → PDF kaydedin. Struct ve dizileri tablo içinde **açık (genişletilmiş)** bırakın; kapalı satırların alanları PDF'e basılmaz. Alternatif: DB editöründe satırları seçip kopyalayın (7. adımda yapıştırılabilir) veya tabloyu Excel/CSV olarak hazırlayın.
 

@@ -10,7 +10,7 @@ PLC (S7-1200/1500) → Node-RED (edge) → EMQX (MQTT) → Ingestion → MS SQL 
 
 Mimari kararlar, veri modeli ve OEE hesaplama kuralları: **[ARCHITECTURE.md](ARCHITECTURE.md)**.
 Ubuntu Server sanal makineye adım adım kurulum: **[docs/KURULUM-UBUNTU.md](docs/KURULUM-UBUNTU.md)** (Windows + WSL2 için: [docs/KURULUM-WSL.md](docs/KURULUM-WSL.md)).
-Yeni makine (ve HUBBOX) ekleme iş akışı: **[docs/YENI-MAKINE-EKLEME.md](docs/YENI-MAKINE-EKLEME.md)**.
+Yeni makine (ve HUBBOX) ekleme iş akışı: **[docs/YENI-MAKINE-EKLEME.md](docs/YENI-MAKINE-EKLEME.md)**. Yeni makinelerde PLC tarafı için standart arayüz DB'si: **[docs/PLC-ARAYUZ-STANDARDI.md](docs/PLC-ARAYUZ-STANDARDI.md)**.
 
 ---
 

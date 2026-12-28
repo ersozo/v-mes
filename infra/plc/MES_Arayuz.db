@@ -1,0 +1,21 @@
+DATA_BLOCK "MES_Arayuz"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+   STRUCT
+      Calisiyor : Bool;   // 0.0 Makine otomatik cevrimde ve uretiyor
+      Arizada : Bool;   // 0.1 Makinede aktif ariza var
+      ArayuzVersiyon : Int;   // 2 Arayuz surumu: 1 (program her cevrimde yazar)
+      UretimSayaci : UDInt;   // 4 Makineden cikan toplam parca (OK+NOK), hic sifirlanmaz
+      HurdaSayaci : UDInt;   // 8 NOK parca sayisi, hic sifirlanmaz; yoksa 0
+      ArizaKodu : Int;   // 12 Makinenin aktif (ilk) ariza kodu, 0 = ariza yok
+      ModelNo : Int;   // 14 Calisan modelin numarasi, bilinmiyorsa 0
+      Yedek : Array[1..11] of Int;   // 16..37 Ileride kullanim icin, 0 birakin
+      IstasyonSayisi : Int;   // 38 Kullanilan istasyon sayisi (0 = istasyonsuz makine)
+      Istasyon : Array[1..30] of "MES_Istasyon";   // 40 n. istasyon: 40 + (n-1)*12
+   END_STRUCT;
+
+
+BEGIN
+   ArayuzVersiyon := 1;
+
+END_DATA_BLOCK

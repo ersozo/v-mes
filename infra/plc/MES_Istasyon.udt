@@ -1,0 +1,13 @@
+TYPE "MES_Istasyon"
+VERSION : 0.1
+   STRUCT
+      Calisiyor : Bool;   // +0.0 Istasyon islem yapiyor (otomatik cevrim aktif)
+      ParcaVar : Bool;   // +0.1 Istasyonda islenecek parca/palet var (0 ise istasyon AC)
+      CikisBekliyor : Bool;   // +0.2 Islem bitti, parca sonraki istasyona gecemiyor (BLOKE)
+      Arizada : Bool;   // +0.3 Istasyonun kendi arizasi aktif
+      Sayac : UDInt;   // +2 Istasyondan cikan parca sayisi (OK+NOK), hic sifirlanmaz
+      ArizaKodu : Int;   // +6 Istasyonun aktif ariza kodu, 0 = ariza yok
+      Yedek : Array[1..2] of Int;   // +8 Ileride kullanim icin, 0 birakin
+   END_STRUCT;
+
+END_TYPE
