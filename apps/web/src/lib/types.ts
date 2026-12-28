@@ -92,6 +92,7 @@ export interface Edge {
   notes: string | null;
   created_at: string;
   machine_count: number;
+  meter_count: number;
   machines: string[];
 }
 
@@ -432,6 +433,8 @@ export interface PlantSettings {
   min_downtime_seconds: number;
   raw_retention_days: number;
   edge_heartbeat_timeout_seconds: number;
+  energy_inductive_limit_pct: number;
+  energy_capacitive_limit_pct: number;
 }
 
 export interface UserRow {
@@ -461,6 +464,7 @@ export interface EdgePlan {
   url: string;
   kind: EdgeKind;
   machine_count: number;
+  meter_count: number;
   error: string | null;
   rev: string | null;
   diff: FlowDiff | null;

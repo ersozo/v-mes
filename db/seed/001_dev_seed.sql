@@ -7,6 +7,7 @@
 --   DB1.DBD12 REAL  (proses değeri 1)
 --   DB1.DBD16 REAL  (proses değeri 2)
 --   DB1.DBX20.0… BOOL istasyon koşu bitleri (yalnızca montaj-01: 5 seri istasyon)
+--   DB100      DB_Energy (docs/plc/EnergyMeter.scl): cnc-01 (10201) ve ana-pano (10205)
 --   DB1.DBW24…30 Array[0..3] of WORD alarm bitleri (cnc-01'de "alarm_bits" tag'i; kod listesi aşağıda)
 
 SET NOCOUNT ON;
@@ -223,4 +224,19 @@ FROM (VALUES
 JOIN dbo.machines m ON m.code = 'cnc-01'
 LEFT JOIN dbo.downtime_reasons r ON r.code = v.reason
 WHERE NOT EXISTS (SELECT 1 FROM dbo.machine_fault_codes f WHERE f.machine_id = m.id AND f.code = v.code);
+GO
+
+-- Enerji analizörleri: biri makinenin PLC'sinde, biri makineden bağımsız fabrika analizörü
+INSERT INTO dbo.energy_meters (site_id, machine_id, code, name, model, edge_id, host, port, db_number, sort_order)
+SELECT s.id, m.id, v.code, v.name, N'Siemens SENTRON PAC3220', e.id, 'simulator', v.port, 100, v.sort_order
+FROM (VALUES
+    ('ana-pano',       N'Ana Pano',          CAST(NULL AS varchar(64)), 10205, 1),
+    ('cnc-01-enerji',  N'CNC-01 Analizörü',  'cnc-01',                  10201, 2)
+) v (code, name, machine_code, port, sort_order)
+CROSS JOIN (SELECT MIN(id) AS id FROM dbo.sites) s
+JOIN dbo.edges e ON e.code = 'edge-01'
+LEFT JOIN dbo.machines m ON m.code = v.machine_code
+WHERE NOT EXISTS (SELECT 1 FROM dbo.energy_meters x WHERE x.code = v.code);
+UPDATE c SET parent_id = p.id FROM dbo.energy_meters c JOIN dbo.energy_meters p ON p.code = 'ana-pano'
+WHERE c.code = 'cnc-01-enerji' AND c.parent_id IS NULL;
 GO

@@ -6,6 +6,9 @@ Kontrol API'si (geliştirme/test için, varsayılan port 8090):
     POST /machines/{code}/resume            → çalışmaya devam
     POST /machines/{code}/reset-counters    → sayaç sıfırlanması
     POST /machines/{code}/disconnect?seconds=20 → S7 sunucusunu geçici olarak kapat
+    POST /machines/{code}/meter-error?seconds=60 → PLC enerji analizörünü okuyamaz (CommOk = 0)
+
+"meters" altındaki fabrika analizörleri de aynı uç noktalarda görünür (makine olmayan, yalnızca DB_Energy'si olan PLC).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import snap7
 import yaml
 from snap7.type import SrvArea
 
+from simulator.energy import ENERGY_DB_SIZE, EnergyConfig, EnergyModel
 from simulator.model import DB_SIZE, MachineConfig, MachineModel, ProcessSignal
 
 log = logging.getLogger("simulator")
@@ -32,8 +36,10 @@ TICK_SECONDS = 0.1
 
 
 class SimulatedPlc:
-    def __init__(self, model: MachineModel) -> None:
+    def __init__(self, model: MachineModel, energy: EnergyModel | None = None) -> None:
         self.model = model
+        self.energy = energy
+        self.energy_db = bytearray(ENERGY_DB_SIZE)
         self.db = bytearray(DB_SIZE)
         self.lock = threading.Lock()
         self.server: snap7.Server | None = None
@@ -46,6 +52,8 @@ class SimulatedPlc:
     def start_server(self) -> None:
         server = snap7.Server(log=False)
         server.register_area(SrvArea.DB, 1, self.db)
+        if self.energy is not None:
+            server.register_area(SrvArea.DB, self.energy.config.db, self.energy_db)
         server.start(tcp_port=self.model.config.port)
         self.server = server
         log.info("%s: S7 sunucusu port %d üzerinde", self.code, self.model.config.port)
@@ -65,6 +73,8 @@ class SimulatedPlc:
     def tick(self, dt: float) -> None:
         with self.lock:
             self.model.step(dt)
+            if self.energy is not None:
+                self.energy.step(dt, self.model.running, self.model.total_count)
             if self.server is None and time.monotonic() >= self.offline_until:
                 self.start_server()
             if self.server is not None:
@@ -73,6 +83,12 @@ class SimulatedPlc:
                     self.model.write_db(self.db)
                 finally:
                     self.server.unlock_area(SrvArea.DB, 1)
+                if self.energy is not None:
+                    self.server.lock_area(SrvArea.DB, self.energy.config.db)
+                    try:
+                        self.energy.write_db(self.energy_db)
+                    finally:
+                        self.server.unlock_area(SrvArea.DB, self.energy.config.db)
 
     def snapshot(self) -> dict:
         m = self.model
@@ -87,15 +103,19 @@ class SimulatedPlc:
             "process": [round(v, 2) for v in m.process_values],
             **({"stations_running": m.stations.running} if m.stations else {}),
             "alarms": sorted(m.alarms),
+            **({"energy": {"kwh": round(self.energy.kwh, 2), "kw": round(self.energy.kw, 2), "comm_ok": self.energy.comm_error_remaining <= 0}} if self.energy else {}),
         }
 
 
-def load_config(path: Path) -> list[MachineConfig]:
+def load_config(path: Path) -> list[tuple[MachineConfig, EnergyConfig | None]]:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     machines = []
-    for item in raw["machines"]:
+    # Fabrika analizörü: hiç durmayan, üretimi olmayan bir PLC gibi çalışır
+    plant = [{"ideal_cycle_seconds": 3600, "mtbf_minutes": 0, "micro_stops_per_hour": 0, "initial_count": 0, **m} for m in raw.get("meters", [])]
+    for item in raw["machines"] + plant:
+        energy = item.pop("energy", None)
         process = [ProcessSignal(**p) for p in item.pop("process", [])]
-        machines.append(MachineConfig(**item, process=process))
+        machines.append((MachineConfig(**item, process=process), EnergyConfig(**energy) if energy else None))
     return machines
 
 
@@ -135,6 +155,8 @@ def make_handler(plcs: dict[str, SimulatedPlc]) -> type[BaseHTTPRequestHandler]:
                     plc.model.resume()
                 elif action == "reset-counters":
                     plc.model.reset_counters()
+                elif action == "meter-error" and plc.energy is not None:
+                    plc.energy.comm_error(seconds or 60)
                 elif action != "disconnect":
                     self._send(400, {"error": f"bilinmeyen işlem: {action}"})
                     return
@@ -154,7 +176,10 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     rng = random.Random(args.seed)
-    plcs = {cfg.code: SimulatedPlc(MachineModel(cfg, random.Random(rng.random()))) for cfg in load_config(args.config)}
+    plcs = {
+        cfg.code: SimulatedPlc(MachineModel(cfg, random.Random(rng.random())), EnergyModel(energy, random.Random(rng.random())) if energy else None)
+        for cfg, energy in load_config(args.config)
+    }
     for plc in plcs.values():
         plc.start_server()
 

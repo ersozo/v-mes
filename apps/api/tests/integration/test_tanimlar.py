@@ -191,3 +191,12 @@ def test_fault_code_import_accepts_machine_file(client, admin):
     assert rows[7]["reason_id"] == reasons["ARIZA-MEK"] and rows[7]["plc_text"] == "Kapı açık"
     assert rows[8]["reason_id"] is None
     assert any("BASKA-KURULUM" in w for w in r.json()["warnings"])
+
+
+def test_utility_prices_block_import(empty_db):
+    """Birim fiyatlar fabrikaya bağlıdır; içe aktarma fabrikaları yeniden yazdığı için dolu sayılır."""
+    with empty_db.cursor() as cur:
+        cur.execute("""INSERT INTO dbo.utility_prices (site_id, utility_id, month, unit_price)
+                       SELECT (SELECT MIN(id) FROM dbo.sites), id, '2026-12-01', 4.5 FROM dbo.utilities WHERE code = 'electricity'""")
+    report = import_definitions(empty_db, _minimal(), None, dry_run=False)
+    assert report.errors == [] and report.blocking == {"utility_prices": 1} and not report.applied

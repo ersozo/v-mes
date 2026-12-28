@@ -142,6 +142,6 @@ def has_definitions(conn: pymssql.Connection) -> dict[str, int]:
         SELECT (SELECT COUNT(*) FROM dbo.areas) AS areas, (SELECT COUNT(*) FROM dbo.edges) AS edges,
                (SELECT COUNT(*) FROM dbo.shifts) AS shifts, (SELECT COUNT(*) FROM dbo.work_patterns) AS work_patterns,
                (SELECT COUNT(*) FROM dbo.products) AS products, (SELECT COUNT(*) FROM dbo.downtime_reasons) AS downtime_reasons,
-               (SELECT COUNT(*) FROM dbo.machines) AS machines""")
+               (SELECT COUNT(*) FROM dbo.machines) AS machines, (SELECT COUNT(*) FROM dbo.utility_prices) AS utility_prices""")
     assert row is not None
     return {k: int(v) for k, v in row.items() if v}

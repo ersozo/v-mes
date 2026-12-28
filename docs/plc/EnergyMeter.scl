@@ -1,0 +1,68 @@
+// V-MES enerji analizoru veri arayuzu (PLC -> V-MES, salt okunur)
+// TIA Portal: External source files > Add new external file > Generate blocks from source
+//
+// KURALLAR
+//  1. DB "Optimized block access" KAPALI olmali; alan sirasi ve tipleri degistirilmemeli.
+//  2. Okuma hatasinda CommOk = FALSE yapin, olcum degerlerini SIFIRLAMAYIN (son deger kalsin).
+//  3. Bir analizorun tum degerleri yazildiktan SONRA CommOk = TRUE yapin ve UpdateCount'u 1 artirin.
+//  4. Enerji birimi 0.01 kWh (10 Wh). Analizor Wh veriyorsa:  LREAL_TO_UDINT(wh / 10.0)
+//  5. Analizorde olmayan olcumleri 0 birakin.
+
+TYPE "UDT_EnergyMeter"
+VERSION : 0.1
+   STRUCT
+      CommOk : Bool;                      //   0.0  Son Modbus okumasi basarili
+      Enabled : Bool;                     //   0.1  Bu sirada analizor tanimli
+      ErrorCode : Word;                   //   2    Son Modbus hata kodu (STATUS), 0 = yok
+      UpdateCount : UDInt;                //   4    Her basarili okumada +1
+      U_L1N : Real;                       //   8    V
+      U_L2N : Real;                       //  12    V
+      U_L3N : Real;                       //  16    V
+      U_L12 : Real;                       //  20    V
+      U_L23 : Real;                       //  24    V
+      U_L31 : Real;                       //  28    V
+      I_L1 : Real;                        //  32    A
+      I_L2 : Real;                        //  36    A
+      I_L3 : Real;                        //  40    A
+      P_L1 : Real;                        //  44    W
+      P_L2 : Real;                        //  48    W
+      P_L3 : Real;                        //  52    W
+      P_Total : Real;                     //  56    W
+      Q_L1 : Real;                        //  60    var
+      Q_L2 : Real;                        //  64    var
+      Q_L3 : Real;                        //  68    var
+      Q_Total : Real;                     //  72    var
+      S_L1 : Real;                        //  76    VA
+      S_L2 : Real;                        //  80    VA
+      S_L3 : Real;                        //  84    VA
+      S_Total : Real;                     //  88    VA
+      THD_U_L1 : Real;                    //  92    %
+      THD_U_L2 : Real;                    //  96    %
+      THD_U_L3 : Real;                    // 100    %
+      THD_I_L1 : Real;                    // 104    %
+      THD_I_L2 : Real;                    // 108    %
+      THD_I_L3 : Real;                    // 112    %
+      Frequency : Real;                   // 116    Hz
+      E_Active_Import : UDInt;            // 120    0.01 kWh   tuketilen aktif enerji
+      E_Reactive_Q1 : UDInt;              // 124    0.01 kvarh
+      E_Reactive_Q4 : UDInt;              // 128    0.01 kvarh
+      ProductionCount : UDInt;            // 132    adet (dijital giris sayaci)
+      E_Active_Export : UDInt;            // 136    0.01 kWh   verilen enerji (yoksa 0)
+      Reserve : Array[0..4] of DWord;     // 140    ileride eklenecek olcumler
+   END_STRUCT;
+
+END_TYPE
+
+// Uzunluk: analizor basina 160 bayt. Analizor n'in baslangici = (n - 1) * 160
+// Varsayilan: PLC basina 1 analizor. Bir PLC daha fazla analizor okuyorsa dizi boyutunu artirin.
+DATA_BLOCK "DB_Energy"
+{ S7_Optimized_Access := 'FALSE' }
+VERSION : 0.1
+NON_RETAIN
+   STRUCT
+      Meter : Array[1..1] of "UDT_EnergyMeter";
+   END_STRUCT;
+
+BEGIN
+
+END_DATA_BLOCK

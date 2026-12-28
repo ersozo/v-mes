@@ -10,6 +10,7 @@ import {
 import type { Config } from "./config.js";
 import { CounterTracker, type CounterRole } from "./counters.js";
 import { activeCodes, FaultTracker, type FaultWindow } from "./faults.js";
+import { EnergyIngestor } from "./energy.js";
 import type { Logger } from "./logger.js";
 import type { MachineScope, Realtime } from "./realtime.js";
 import { StateEngine, type EngineEvent, type MachineProfile } from "./state.js";
@@ -39,6 +40,8 @@ export interface IngestStats {
   lastFlushError: string | null;
   pendingDbOps: number;
   edgeClockSkewSeconds: Record<string, number>;
+  energyMeters: number;
+  energyFlushError: string | null;
 }
 
 export class Ingestor {
@@ -66,6 +69,7 @@ export class Ingestor {
     private readonly counters: CounterTracker,
     private readonly engine: StateEngine,
     private readonly faults: FaultTracker,
+    private readonly energy: EnergyIngestor,
     private readonly log: Logger,
   ) {}
 
@@ -76,7 +80,8 @@ export class Ingestor {
       { minDowntimeMs: settings.minDowntimeSeconds * 1000, edgeTimeoutMs: settings.edgeHeartbeatTimeoutSeconds * 1000 },
       now,
     );
-    const ingestor = new Ingestor(cfg, store, counters, engine, new FaultTracker(faultWindow(cfg, settings)), log);
+    const energy = new EnergyIngestor(store, cfg.COUNTER_GAP_SECONDS * 1000, log, await store.loadEnergyCounters());
+    const ingestor = new Ingestor(cfg, store, counters, engine, new FaultTracker(faultWindow(cfg, settings)), energy, log);
     await ingestor.refreshRegistry();
     const repairs = engine.restore(await store.loadOpenStates(), await store.loadOpenDowntimes());
     if (repairs.length > 0) log.warn({ count: repairs.length }, "çalışan makinede açık kalmış duruş kaydı kapatılıyor (önceki kapanış yarım kalmış)");
@@ -89,7 +94,8 @@ export class Ingestor {
   }
 
   async refreshRegistry(): Promise<void> {
-    const [{ machines, invalid }, settings] = await Promise.all([this.store.loadMachines(), this.store.loadSettings()]);
+    const [{ machines, invalid }, settings, meters] = await Promise.all([this.store.loadMachines(), this.store.loadSettings(), this.store.loadMeters()]);
+    this.energy.setMeters(meters);
     for (const bad of invalid) this.log.warn({ machine: bad.code, error: bad.error }, "geçersiz tag konfigürasyonu; makine atlandı");
     this.machinesByCode = new Map(machines.map((m) => [m.code, m]));
     this.machinesById = new Map(machines.map((m) => [m.id, m]));
@@ -132,6 +138,18 @@ export class Ingestor {
       }
       this.trackClock(hb.data.edge_id, now - new Date(hb.data.ts).getTime());
       return this.handleEvents(this.engine.onHeartbeat(hb.data.edge_id, now));
+    }
+
+    if ("meter" in parsedTopic) {
+      const site = this.energy.siteOf(parsedTopic.meter);
+      if (site !== undefined && site !== parsedTopic.site) {
+        return this.reject(topic, raw, `analizör bu fabrikada kayıtlı değil (beklenen ${site})`);
+      }
+      const error = parsedTopic.kind === "meter_status"
+        ? this.energy.handleStatus(parsedTopic.meter, json)
+        : this.energy.handleTelemetry(parsedTopic.meter, json, now, this.cfg.MAX_CLOCK_SKEW_MS);
+      if (error) this.reject(topic, raw, error);
+      return;
     }
 
     const machine = this.machinesByCode.get(parsedTopic.machine);
@@ -357,9 +375,14 @@ export class Ingestor {
     }
   }
 
+  flushEnergy(): Promise<void> {
+    return this.energy.flush();
+  }
+
   /** Kapanışta bekleyen her şeyi yazar. */
   async drain(): Promise<void> {
     await this.flush();
+    await this.energy.flush(Date.now(), true);
     await this.dbQueue;
   }
 
@@ -373,6 +396,8 @@ export class Ingestor {
       lastFlushAt: this.lastFlushAt?.toISOString() ?? null,
       lastFlushError: this.lastFlushError,
       pendingDbOps: this.pendingDbOps,
+      energyMeters: this.energy.size,
+      energyFlushError: this.energy.lastError,
     };
   }
 

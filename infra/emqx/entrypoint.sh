@@ -19,6 +19,7 @@ cat > "$OUT/acl.conf" <<ACL
 %% Otomatik üretilir (infra/emqx/entrypoint.sh) — elle düzenlemeyin.
 %% UNS (ARCHITECTURE §4): {site}/{area}/{machine}/telemetry|status ve {site}/_edge/{edge}/heartbeat.
 %% Kök fabrika slug'ı olduğundan sabit bir önek yok; yalnızca bu üç kalıba izin verilir.
+%% Enerji analizörleri ({site}/_meter/{meter}/telemetry|status) ilk iki kalıba uyar; ek izin gerekmez.
 %% Node-RED (edge): yalnızca UNS kalıplarına yayın yapar.
 {allow, {username, "${MQTT_NODERED_USER}"}, publish, ["+/+/+/telemetry", "+/+/+/status", "+/_edge/+/heartbeat"]}.
 %% Ingestion: yalnızca UNS kalıplarını dinler (abonelik filtresi birebir aynı olmalı).

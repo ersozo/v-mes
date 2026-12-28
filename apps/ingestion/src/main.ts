@@ -30,9 +30,10 @@ async function main(): Promise<void> {
 
   const http = createServer((req, res) => {
     if (req.url === "/health") {
-      const ok = mqttConnected && dbHealthy && !ingestor.getStats().lastFlushError;
+      const stats = ingestor.getStats();
+      const ok = mqttConnected && dbHealthy && !stats.lastFlushError && !stats.energyFlushError;
       res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ status: ok ? "ok" : "degraded", mqtt: mqttConnected, db: dbHealthy, ...ingestor.getStats() }));
+      res.end(JSON.stringify({ status: ok ? "ok" : "degraded", mqtt: mqttConnected, db: dbHealthy, ...stats }));
       return;
     }
     res.writeHead(404).end();
@@ -73,6 +74,7 @@ async function main(): Promise<void> {
 
   const timers = [
     setInterval(() => void ingestor.flush(), cfg.FLUSH_INTERVAL_MS),
+    setInterval(() => void ingestor.flushEnergy(), cfg.FLUSH_INTERVAL_MS),
     setInterval(() => ingestor.tick(), 1000),
     setInterval(() => {
       ingestor.refreshRegistry().catch((err) => logger.error({ err: String(err) }, "makine kaydı yenilenemedi"));

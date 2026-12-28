@@ -1,4 +1,4 @@
-import { BarChart3, CalendarRange, ClipboardList, Cpu, Factory, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Router, Settings2, Sun, SunMoon, Tablet, Users } from "lucide-react";
+import { BarChart3, CalendarRange, ClipboardList, Cpu, Factory, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Router, Settings2, Sun, SunMoon, Tablet, Users, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { logout } from "../lib/api";
@@ -10,6 +10,7 @@ import { cn } from "./ui";
 
 const NAV = [
   { to: "/", label: "Canlı panel", icon: Monitor, need: null },
+  { to: "/energy", label: "Enerji", icon: Zap, need: null },
   { to: "/reports", label: "Raporlar", icon: BarChart3, need: null },
   { to: "/orders", label: "İş emirleri", icon: ClipboardList, need: null },
   { to: "/planning", label: "Vardiya planı", icon: CalendarRange, need: null },

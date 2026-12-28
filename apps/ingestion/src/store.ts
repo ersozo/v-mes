@@ -1,11 +1,12 @@
 // MSSQL erişimi: makine kaydı, toplu telemetri yazımı, sayaç farkları ve durum/duruş kayıtları.
 
 import sql from "mssql";
-import { parseS7Address, tagListSchema, type TagRole } from "@vmes/contracts";
+import { ENERGY_MEASUREMENTS, parseS7Address, tagListSchema, type TagRole } from "@vmes/contracts";
 import { COUNTER_MODULUS } from "./counters.js";
 import type { Config } from "./config.js";
 import type { BucketDelta, CounterRole, StateRow } from "./counters.js";
 import type { MachineState } from "./state.js";
+import type { EnergyBatch, EnergyCounterRow, MeterRecord } from "./energy.js";
 import { bitKeyOfAddress, EMPTY_FAULT_CODES, type FaultCodeMap } from "./faults.js";
 
 export interface MachineRecord {
@@ -288,5 +289,79 @@ export class Store {
         OUTPUT inserted.id
         WHERE machine_id = @m AND end_ts IS NULL;`);
     return r.recordset[0]?.id ?? null;
+  }
+
+  // --- Enerji analizörleri --------------------------------------------------
+
+  async loadMeters(): Promise<MeterRecord[]> {
+    const r = await this.pool.request().query(`
+      SELECT em.id, em.code, em.max_power_kw, s.slug AS site_slug
+      FROM dbo.energy_meters em JOIN dbo.sites s ON s.id = em.site_id WHERE em.is_active = 1`);
+    return r.recordset.map((x) => ({ id: x.id, code: x.code, siteSlug: x.site_slug, maxPowerKw: x.max_power_kw }));
+  }
+
+  async loadEnergyCounters(): Promise<EnergyCounterRow[]> {
+    const r = await this.pool.request().query("SELECT meter_id, kind, last_value, last_ts FROM dbo.energy_counter_state");
+    return r.recordset.map((x) => ({ meterId: x.meter_id, kind: x.kind, value: Number(x.last_value), ts: x.last_ts }));
+  }
+
+  /** Artışlar, sayaç durumu, dakikalık satırlar ve son durum tek transaction'da yazılır; silinmiş analizörün satırları atlanır. */
+  async writeEnergy(b: EnergyBatch): Promise<void> {
+    const iso = (d: Date | null) => d?.toISOString().slice(0, 23) ?? null;
+    const tx = new sql.Transaction(this.pool);
+    await tx.begin();
+    const run = (json: unknown, query: string) =>
+      new sql.Request(tx).input("json", sql.NVarChar(sql.MAX), JSON.stringify(json)).query(query);
+    try {
+      if (b.deltas.length > 0) {
+        await run(b.deltas.map((d) => ({ m: d.meterId, t: iso(d.bucket), k: d.kind, g: d.isGap, d: d.delta })), `
+          MERGE dbo.energy_deltas_15m WITH (HOLDLOCK) AS tgt
+          USING (SELECT j.* FROM OPENJSON(@json) WITH (m int, t datetime2(0), k varchar(24), g bit, d bigint) j
+                 JOIN dbo.energy_meters e ON e.id = j.m) AS src
+            ON tgt.meter_id = src.m AND tgt.bucket_ts = src.t AND tgt.kind = src.k AND tgt.is_gap = src.g
+          WHEN MATCHED THEN UPDATE SET delta = tgt.delta + src.d
+          WHEN NOT MATCHED THEN INSERT (meter_id, bucket_ts, kind, is_gap, delta) VALUES (src.m, src.t, src.k, src.g, src.d);`);
+      }
+      if (b.counters.length > 0) {
+        await run(b.counters.map((c) => ({ m: c.meterId, k: c.kind, v: c.value, t: iso(c.ts) })), `
+          MERGE dbo.energy_counter_state WITH (HOLDLOCK) AS tgt
+          USING (SELECT j.* FROM OPENJSON(@json) WITH (m int, k varchar(24), v bigint, t datetime2(3)) j
+                 JOIN dbo.energy_meters e ON e.id = j.m) AS src
+            ON tgt.meter_id = src.m AND tgt.kind = src.k
+          WHEN MATCHED THEN UPDATE SET last_value = src.v, last_ts = src.t
+          WHEN NOT MATCHED THEN INSERT (meter_id, kind, last_value, last_ts) VALUES (src.m, src.k, src.v, src.t);`);
+      }
+      const cols = [...ENERGY_MEASUREMENTS, "p_total_max"];
+      const typed = cols.map((c) => `${c} real`).join(", ");
+      // Yeniden başlatmada aynı dakika iki kez yazılabilir: örneği çok olan kalır
+      for (let i = 0; i < b.samples.length; i += 1000) {
+        await run(b.samples.slice(i, i + 1000).map((s) => ({
+          m: s.meterId, t: iso(s.bucket), n: s.samples, p_total_max: s.pTotalMax, ...Object.fromEntries(ENERGY_MEASUREMENTS.map((c, j) => [c, s.avg[j]])),
+        })), `
+          MERGE dbo.energy_samples_1m WITH (HOLDLOCK) AS tgt
+          USING (SELECT j.* FROM OPENJSON(@json) WITH (m int, t datetime2(0), n smallint, ${typed}) j
+                 JOIN dbo.energy_meters e ON e.id = j.m) AS src
+            ON tgt.meter_id = src.m AND tgt.bucket_ts = src.t
+          WHEN MATCHED AND src.n > tgt.samples THEN UPDATE SET samples = src.n, ${cols.map((c) => `${c} = src.${c}`).join(", ")}
+          WHEN NOT MATCHED THEN INSERT (meter_id, bucket_ts, samples, ${cols.join(", ")}) VALUES (src.m, src.t, src.n, ${cols.map((c) => `src.${c}`).join(", ")});`);
+      }
+      if (b.statuses.length > 0) {
+        await run(b.statuses.map((s) => ({
+          m: s.meterId, o: s.plcOnline, c: s.commOk, e: s.errorCode, s: iso(s.lastSeen), u: iso(s.lastUpdate), v: s.values && JSON.stringify(s.values),
+        })), `
+          MERGE dbo.energy_meter_status WITH (HOLDLOCK) AS tgt
+          USING (SELECT j.* FROM OPENJSON(@json) WITH (m int, o bit, c bit, e int, s datetime2(3), u datetime2(3), v nvarchar(max)) j
+                 JOIN dbo.energy_meters em ON em.id = j.m) AS src
+            ON tgt.meter_id = src.m
+          WHEN MATCHED THEN UPDATE SET plc_online = src.o, comm_ok = src.c, error_code = src.e,
+            last_seen_ts = ISNULL(src.s, tgt.last_seen_ts), last_update_ts = ISNULL(src.u, tgt.last_update_ts), values_json = ISNULL(src.v, tgt.values_json)
+          WHEN NOT MATCHED THEN INSERT (meter_id, plc_online, comm_ok, error_code, last_seen_ts, last_update_ts, values_json)
+            VALUES (src.m, src.o, src.c, src.e, src.s, src.u, src.v);`);
+      }
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback().catch(() => undefined);
+      throw err;
+    }
   }
 }

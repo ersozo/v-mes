@@ -36,7 +36,7 @@ def test_flows_require_engineer(client, users):
 def test_admin_jobs(client, users):
     assert client.get("/api/admin/jobs", headers=users["engineer"]).status_code == 403
     jobs = client.get("/api/admin/jobs", headers=users["admin"]).json()
-    assert {j["name"] for j in jobs} == {"telemetry_partitions", "telemetry_purge", "telemetry_compress", "auth_cleanup"}
+    assert {j["name"] for j in jobs} == {"telemetry_partitions", "telemetry_purge", "telemetry_compress", "energy_purge", "auth_cleanup"}
     for name in ("telemetry_partitions", "telemetry_compress", "auth_cleanup", "telemetry_purge"):
         r = client.post(f"/api/admin/jobs/{name}/run", headers=users["admin"]).json()
         assert r["status"] == "success", r

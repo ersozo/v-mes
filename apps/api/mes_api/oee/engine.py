@@ -313,6 +313,13 @@ def periods(start: datetime, end: datetime, group_by: str, tz: ZoneInfo, instanc
 
     result: list[Period] = []
     local = to_local(start, tz)
+    if group_by == "quarter":
+        cursor = start.replace(minute=start.minute - start.minute % 15, second=0, microsecond=0)
+        while cursor < end:
+            nxt = cursor + timedelta(minutes=15)
+            result.append(Period(max(cursor, start), min(nxt, end), to_local(cursor, tz).strftime("%Y-%m-%d %H:%M")))
+            cursor = nxt
+        return result
     if group_by == "hour":
         # Saat adımları UTC'de atılır; etiket yerel saattir.
         cursor = local.replace(minute=0, second=0, microsecond=0).astimezone(UTC).replace(tzinfo=None)
@@ -328,6 +335,9 @@ def periods(start: datetime, end: datetime, group_by: str, tz: ZoneInfo, instanc
     elif group_by == "week":
         day = local.date() - timedelta(days=local.weekday())
         step, fmt = timedelta(days=7), "%G-W%V"
+    elif group_by == "month":
+        day = local.date().replace(day=1)
+        step, fmt = None, "%Y-%m"
     else:
         raise ValueError(f"geçersiz group_by: {group_by}")
 
@@ -335,7 +345,8 @@ def periods(start: datetime, end: datetime, group_by: str, tz: ZoneInfo, instanc
         return datetime.combine(d, time(0), tzinfo=tz).astimezone(UTC).replace(tzinfo=None)
 
     while (p_start := midnight_utc(day)) < end:
-        p_end = midnight_utc(day + step)
+        nxt_day = day + step if step else (day + timedelta(days=32)).replace(day=1)
+        p_end = midnight_utc(nxt_day)
         result.append(Period(max(p_start, start), min(p_end, end), day.strftime(fmt)))
-        day += step
+        day = nxt_day
     return result

@@ -14,7 +14,7 @@ import pymssql
 from mes_api.db import execute, fetch_all
 from mes_api.flows.generator import FlowDiff, MqttOptions, build_managed_flows, diff_managed, merge_into_existing
 from mes_api.flows.nodered import FlowConflictError, NodeRedAdmin, NodeRedError
-from mes_api.flows.repository import EdgeRow, load_edges, load_line_specs
+from mes_api.flows.repository import EdgeRow, load_edges, load_line_specs, load_meter_specs
 from mes_api.settings import NodeRedSettings, flow_mqtt_options
 
 SUPPORTED_S7 = ("3.",)   # akış üreticinin doğrulandığı node-red-contrib-s7 ana sürümleri
@@ -91,6 +91,7 @@ class EdgePlan:
     rev: str | None = None
     diff: FlowDiff | None = None
     machine_count: int = 0
+    meter_count: int = 0
     error: str | None = None
 
     def as_dict(self, include_flows: bool = False) -> dict:
@@ -101,6 +102,7 @@ class EdgePlan:
             "url": self.edge.nodered_url,
             "kind": self.edge.kind,
             "machine_count": self.machine_count,
+            "meter_count": self.meter_count,
             "error": self.error,
             "rev": self.rev,
             "diff": (self.diff.as_dict() | {"has_changes": self.diff.has_changes}) if self.diff else None,
@@ -123,20 +125,27 @@ def warnings(conn: pymssql.Connection) -> list[str]:
             SELECT m.code, e.code AS edge FROM dbo.machines m
             JOIN dbo.machine_plc_configs c ON c.machine_id = m.id JOIN dbo.edges e ON e.id = c.edge_id
             WHERE m.is_active = 1 AND e.is_active = 0 ORDER BY m.code""")
+    ] + [
+        f'"{r["code"]}" enerji analizörü pasif bir edge\'e ({r["edge"]}) atanmış; dağıtılmaz'
+        for r in fetch_all(conn, """
+            SELECT m.code, e.code AS edge FROM dbo.energy_meters m JOIN dbo.edges e ON e.id = m.edge_id
+            WHERE m.is_active = 1 AND e.is_active = 0 ORDER BY m.code""")
     ]
 
 
 def plan(conn: pymssql.Connection, edge_id: int | None = None) -> list[EdgePlan]:
     lines = load_line_specs(conn)
+    meters = load_meter_specs(conn)
     plans: list[EdgePlan] = []
     for edge in load_edges(conn):
         if edge_id is not None and edge.id != edge_id:
             continue
         p = EdgePlan(edge=edge)
         p.machine_count = sum(1 for l in lines for m in l.machines if m.edge == edge.code)
+        p.meter_count = sum(1 for m in meters if m.edge == edge.code)
         plans.append(p)
         try:
-            p.managed = build_managed_flows(lines, edge.code, flow_mqtt_options(edge.kind))
+            p.managed = build_managed_flows(lines, edge.code, flow_mqtt_options(edge.kind), meters)
         except ValueError as exc:   # bu edge türünün MQTT ayarı eksik; diğer edge'ler etkilenmez
             p.error = f"MQTT ayarı: {exc}"
             continue

@@ -121,6 +121,16 @@ Her makinenin PLC'si, o makinedeki **edge gateway** (HUBBOX içindeki Node-RED) 
 
 **Günlük kullanım:** Operatörler **Operatör ekranı**ndan (tablet) iş emrini başlatır/tamamlar, duruşlara neden girer ve gerekiyorsa hurda girer. İş emri olmadan yapılan üretimde ideal hız bilinmediği için performans ve OEE hesaplanmaz; arayüz bunu açıkça belirtir.
 
+### Enerji analizörü ekleme
+
+Analizörü PLC okur; V-MES yalnızca PLC'deki `DB_Energy` bloğunu okur.
+
+1. [docs/plc/EnergyMeter.scl](docs/plc/EnergyMeter.scl) dosyasını TIA Portal'da **External source files** altına ekleyip blokları üretin; PLC programı analizör değerlerini dosyanın başındaki kurallara göre yazsın.
+2. **Enerji → Analizör ekle**: PLC adresi, DB numarası, sıra (mühendis veya yönetici). Ana sayacın altındaki analizörlere **üst sayaç** seçin; yoksa toplamda iki kez sayılırlar.
+3. Node-RED akışını dağıtın (PLC konfigüratörü → **Dağıt**). Enerji ekranında durum **Çalışıyor** olmalı; **Analizör okunamıyor** PLC'nin analizörle haberleşemediğini gösterir.
+4. Raporlar: **Enerji → Raporlar**. Reaktif ceza sınırlarını (**Tanımlar → Fabrika ayarları**) ve ana sayacın sözleşme gücünü elektrik tarifenize göre girin.
+5. Maliyet: **Enerji → Birim fiyatlar** sayfasına her ay faturadaki fiyatları girin (mühendis veya yönetici).
+
 ## Üretim kurulumu
 
 Üretim, temel compose dosyasının üzerine `docker-compose.prod.yml` katmanıyla çalışır:

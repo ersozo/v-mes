@@ -351,7 +351,7 @@ def _require_roles(tags: list[TagDefinition], state_source: str, scrap_source: s
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, " ".join(errors))
 
 
-def _resolve_edge(conn: pymssql.Connection, edge_id: int | None) -> int:
+def resolve_edge(conn: pymssql.Connection, edge_id: int | None) -> int:
     if edge_id is not None:
         row = fetch_one(conn, "SELECT id FROM dbo.edges WHERE id = %s", (edge_id,))
         if row is None:
@@ -366,7 +366,7 @@ def _resolve_edge(conn: pymssql.Connection, edge_id: int | None) -> int:
 
 def _save_plc(conn: pymssql.Connection, machine_id: int, cfg: PlcConfigIn, user_id: int) -> None:
     params = {
-        "m": machine_id, "edge": _resolve_edge(conn, cfg.edge_id), "protocol": cfg.protocol, "host": cfg.host, "port": cfg.port, "rack": cfg.rack,
+        "m": machine_id, "edge": resolve_edge(conn, cfg.edge_id), "protocol": cfg.protocol, "host": cfg.host, "port": cfg.port, "rack": cfg.rack,
         "slot": cfg.slot, "poll_ms": cfg.poll_ms, "user": user_id,
         "tags": json.dumps([t.model_dump(exclude_none=True) for t in cfg.tags], ensure_ascii=False),
     }
