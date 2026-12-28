@@ -1,0 +1,2 @@
+# Kabuk betikleri konteynerlerde /bin/sh ile çalışır: Windows (core.autocrlf=true) çalışma kopyasında da LF kalmalı
+*.sh text eol=lf

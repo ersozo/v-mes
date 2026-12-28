@@ -10,6 +10,7 @@ machines:
     micro_stops_per_hour: 6
     initial_count: 152300
     warnings_per_hour: 2        # alarm bitleri: duruşa yol açmayan uyarı (bit 16)
+    energy: { db: 100, idle_kw: 3, running_kw: 18, initial_kwh: 87500 }   # makinenin PLC'sinin okuduğu analizör
     process:
       - { name: spindle_temp, running_value: 54, idle_value: 26, noise: 0.3, tau_seconds: 240 }
       - { name: spindle_load, running_value: 63, idle_value: 0, noise: 4, tau_seconds: 5, min_value: 0 }
@@ -51,3 +52,9 @@ machines:
     micro_stops_per_hour: 4
     initial_count: 41200
     station_cycles: [16, 18, 22, 17, 15]
+
+# Makineye bağlı olmayan fabrika analizörleri (kendi PLC'si, yalnızca DB_Energy)
+meters:
+  - code: ana-pano
+    port: 10205
+    energy: { db: 100, idle_kw: 350, running_kw: 350, power_factor: 0.93, initial_kwh: 9623988 }

@@ -179,6 +179,8 @@ class PlantSettings(BaseModel):
     min_downtime_seconds: int = Field(ge=0, le=3600)
     raw_retention_days: int = Field(ge=7, le=3650)
     edge_heartbeat_timeout_seconds: int = Field(ge=10, le=600)
+    energy_inductive_limit_pct: int = Field(default=20, ge=1, le=100)
+    energy_capacitive_limit_pct: int = Field(default=15, ge=1, le=100)
 
     @field_validator("timezone")
     @classmethod
@@ -191,6 +193,8 @@ class PlantSettingsPatch(BaseModel):
     min_downtime_seconds: int | None = Field(default=None, ge=0, le=3600)
     raw_retention_days: int | None = Field(default=None, ge=7, le=3650)
     edge_heartbeat_timeout_seconds: int | None = Field(default=None, ge=10, le=600)
+    energy_inductive_limit_pct: int | None = Field(default=None, ge=1, le=100)
+    energy_capacitive_limit_pct: int | None = Field(default=None, ge=1, le=100)
 
     @field_validator("timezone")
     @classmethod

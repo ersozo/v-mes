@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import pymssql
 
 from mes_api.db import fetch_all
-from mes_api.flows.generator import LineSpec, MachineSpec, TagSpec
+from mes_api.flows.generator import LineSpec, MachineSpec, MeterSpec, TagSpec
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,16 @@ def load_edges(conn: pymssql.Connection, active_only: bool = True) -> list[EdgeR
     rows = fetch_all(conn, "SELECT id, code, name, nodered_url, is_active, kind FROM dbo.edges"
                      + (" WHERE is_active = 1" if active_only else "") + " ORDER BY code")
     return [EdgeRow(**r) for r in rows]
+
+
+def load_meter_specs(conn: pymssql.Connection) -> list[MeterSpec]:
+    return [MeterSpec(**r) for r in fetch_all(conn, """
+        SELECT em.code, em.name, em.site_id, s.slug AS site_slug, s.name AS site_name, e.code AS edge, em.host, em.port, em.rack, em.slot,
+               em.poll_ms, em.db_number, em.meter_index
+        FROM dbo.energy_meters em
+        JOIN dbo.sites s ON s.id = em.site_id
+        JOIN dbo.edges e ON e.id = em.edge_id
+        WHERE em.is_active = 1 ORDER BY em.code""")]
 
 
 def load_line_specs(conn: pymssql.Connection) -> list[LineSpec]:

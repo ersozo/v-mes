@@ -25,6 +25,7 @@ from mes_api.tanimlar.model import FORMAT, MACHINE_FORMAT, VERSION, TanimDosyasi
 BLOCKING_LABELS = {
     "areas": "alan", "edges": "edge", "shifts": "vardiya", "work_patterns": "çalışma düzeni",
     "products": "ürün", "downtime_reasons": "duruş nedeni", "machines": "makine",
+    "utility_prices": "birim fiyat",
 }
 
 

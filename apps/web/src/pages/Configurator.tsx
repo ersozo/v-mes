@@ -780,7 +780,7 @@ function DeployPanel() {
       void qc.invalidateQueries({ queryKey: ["deployments"] });
     },
   });
-  const label = (tab: string) => tab.replace("mes-line-", "hat #").replace(/^mes-edge-.*/, "heartbeat").replace(/^mes-test-.*/, "bağlantı testi");
+  const label = (tab: string) => tab.replace("mes-line-", "hat #").replace(/^mes-edge-.*/, "heartbeat").replace(/^mes-energy-.*/, "enerji analizörleri").replace(/^mes-test-.*/, "bağlantı testi");
   const edges = preview.data?.edges ?? [];
   const changed = edges.filter((e) => e.diff?.has_changes).length;
   const resultFor = (code: string) => deploy.data?.results.find((r) => r.code === code);

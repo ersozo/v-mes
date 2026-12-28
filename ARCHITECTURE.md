@@ -90,6 +90,7 @@ v-mes-2/
 {site_slug}/{area_slug}/{machine_code}/telemetry   # periyodik tag değerleri (QoS 1)
 {site_slug}/{area_slug}/{machine_code}/status      # edge bağlantı durumu, retained (QoS 1)
 {site_slug}/_edge/{edge_id}/heartbeat              # Node-RED canlılık sinyali (QoS 0)
+{site_slug}/_meter/{meter_code}/telemetry | status  # enerji analizörü (§14.3)
 ```
 
 Örnekler: `buzdolabi/mekanik-1/yp-01/telemetry`, `buzdolabi/montaj-2/line-04/status`, `buzdolabi/_edge/sunucu/heartbeat`.
@@ -98,10 +99,10 @@ v-mes-2/
 - **Alan** (`areas.slug`) kurulum içinde benzersizdir. Adlandırma: bölüm + fabrika numarası (`mekanik-1` = Buzdolabı 1 Mekanik İmalat, `boyahane-2`).
 - **Hat topic'te yoktur.** Makine kodu kurulum genelinde benzersiz olduğundan hat gereksizdir; hat yalnızca planlama/raporlama birimidir. Makine başka hatta taşındığında topic değişmez; fabrika veya alan kısa adı değişirse ilgili akışlar yeniden dağıtılmalıdır.
 - **Makine kodu** (`machine_code`) kurulum genelinde benzersiz ve değişmezdir: tür kısaltması + fabrika genelinde sıralı numara (`yp-01`, `tf-01`, `line-01`).
-- Slug'lar: küçük harf, `[a-z0-9-]`. `_edge` segmenti slug kuralına uymadığı için alan adıyla çakışmaz.
+- Slug'lar: küçük harf, `[a-z0-9-]`. `_edge` ve `_meter` segmentleri slug kuralına uymadığı için alan adıyla çakışmaz.
 - **Heartbeat fabrika başınadır:** edge'e fabrika atanmaz; edge, makinesi olan her fabrika için ayrı bir heartbeat yayınlar (sunucudaki yerel edge birden fazla fabrikaya hizmet edebilir). Makinesi olmayan edge sinyal yayınlamaz.
-- Ingestion aboneliği: `+/+/+/telemetry`, `+/+/+/status`, `+/_edge/+/heartbeat`.
-- Topic'teki fabrika/alan kayıtla, payload'daki `machine_code` topic'le uyuşmazsa mesaj reddedilir (dead-letter). Heartbeat, edge'in o fabrikada makinesi yoksa reddedilir.
+- Ingestion aboneliği: `+/+/+/telemetry`, `+/+/+/status`, `+/_edge/+/heartbeat`. Analizör topic'leri ilk iki kalıba uyar; ayrı abonelik açılmaz (mesajlar iki kez gelirdi).
+- Topic'teki fabrika/alan kayıtla, payload'daki `machine_code` topic'le uyuşmazsa mesaj reddedilir (dead-letter). Heartbeat, edge'in o fabrikada makinesi yoksa; analizör mesajı, analizör o fabrikada kayıtlı değilse reddedilir.
 
 ### 4.1. Payload Sözleşmesi (`packages/contracts`)
 
@@ -440,6 +441,7 @@ Ayrıntılı kurulum ve işletim talimatları: **README.md**.
 | 10 | PLC arıza kodundan otomatik duruş nedeni — **taslak (2026-11-27)** | Bkz. §14.2. Yeni tag rolü `fault_code`; makineye özel kod → duruş nedeni listesi (`machine_fault_codes`, TIA'dan içe aktarılır); ingestion duruş kaydını açarken kodu yazar ve eşlenmişse nedeni atar (`reason_source = plc`); operatör değiştirebilir. |
 | 11 | UNS topic'i: fabrika / alan / makine — **uygulandı (2026-12-16)** | Bkz. §4. `factory/{alan}/{hat}/{makine}` yerine `{fabrika}/{alan}/{makine}`; hat topic'ten çıktı, heartbeat fabrika başına. Veritabanı değişmedi. Buzdolabı 1 + 2 tek fabrika (`buzdolabi`) altında bölüm bazında (`mekanik-1`, `mekanik-2`) tanımlanır; prod'a boş veritabanıyla geçilir. |
 | 12 | Tanım dosyası — **uygulandı (2026-12-17)** | Bkz. §7.3. Kurulum tanımlarının JSON dışa aktarımı, boş kuruluma doğrulamalı içe aktarma, sıfırlamada otomatik dışa aktarma, makine dosyası. Veritabanı değişmedi. |
+| 13 | Enerji izleme — **adım 1–3 ve maliyet uygulandı (2026-12-25, V011–V013)** | Bkz. §14.3. PLC'nin okuduğu enerji analizörleri `DB_Energy` üzerinden toplanır; **Enerji** ekranında tanımlanır, izlenir ve raporlanır. |
 
 ### 14.1. Aşama 9 taslağı — Karma edge (HUBBOX + doğrudan PLC erişimi)
 
@@ -638,3 +640,27 @@ POST /api/machines/{id}/fault-codes/apply      (geriye dönük uygulama: {days: 
 - ~~TIA'daki açıklamaların kaynağı~~ → WinCC *Discrete alarms* xlsx dışa aktarımı (2026-11-27).
 - Tetik tag'lerinin adresleri: HMI tag tablosu dışa aktarımı mı, DB PDF'i mi? (kullanıcı hazırlıyor)
 - Pilot makinelerde kod PLC'de reset gelene kadar kalıyor mu?
+
+### 14.3. Aşama 13 — Enerji izleme
+
+**Karar (2026-12-25):** V-MES analizöre Modbus ile bağlanmaz. PLC (çoğunlukla S7-1500, genelde PLC başına 1 analizör) analizörü okur ve `DB_Energy`'ye yazar; V-MES bu DB'yi mevcut S7 yoluyla okur. Kaynak: `docs/plc/EnergyMeter.scl`.
+
+- **Analizör ayrı bir varlıktır** (`energy_meters`), makine tag'i değildir: fabrikaya bağlıdır, makine ilişkisi isteğe bağlıdır. `parent_id` üst sayacı gösterir (toplamlarda çift sayımı önlemek için). Kaynak: edge + PLC adresi + DB numarası + `DB_Energy.Meter[n]` sırası.
+- **DB düzeni** analizör başına 160 bayttır; alan listesi `contracts/src/energy.ts`, `mes_api/energy.py` ve SCL dosyasında aynıdır (ortak vektör: `test-vectors/energy.json`). Enerji sayaçları UDInt, birim 0,01 kWh / 0,01 kvarh (S7 okuyucu 64 bit desteklemez).
+- **Örnek ne zaman işlenir:** `comm_ok` ve `enabled` 1 iken ve `update_count` değişmişse. Haberleşme hatasında DB'de kalan eski değerler ve PLC yeniden başlayınca oluşan sıfırlar ölçüm sayılmaz.
+- **Sayaç artışı:** taşma ve sıfırlanma tanınır; analizörün `max_power_kw` değeriyle açıklanamayan sıçrama sayılmaz. `COUNTER_GAP_SECONDS`'tan (300 sn) uzun kesintiden sonraki artış `is_gap = 1` ile ayrı yazılır: toplama girer, tek bir saate yığılmış tüketim gibi gösterilmez.
+
+| Tablo | İçerik |
+|---|---|
+| `energy_deltas_15m` | 15 dakikalık tüketim ve üretim artışları (süresiz); saatlik, günlük, aylık raporların kaynağı |
+| `energy_samples_1m` | Dakikalık ortalama ölçümler ve en yüksek toplam aktif güç; `energy_minute_retention_days` (365) sonra silinir |
+| `energy_meter_status` | Son durum ve son değerler |
+| `energy_counter_state` | Fark hesabının kaldığı yer |
+
+API: `/api/energy/meters` (CRUD, durum, son değerler), `/meters/{id}/history` (eğriler, tüketim), `/consumption` (dönem tüketimi), `/report` (tüketim, demand, reaktif oran, ısı haritası, CSV). Ekranlar 5 sn'de bir API'yi sorgular. Güç faktörü (P/S) ve demand (15 dk enerji × 4) saklanmaz, hesaplanır.
+
+**Rapor kuralları (V012):** Fabrika toplamı üst sayacı olmayan aktif analizörlerden hesaplanır. Demand, 15 dakikalık enerjinin 4 katıdır; kesinti sonrası artış (`is_gap`) tüketime girer, demand'e ve ısı haritasına girmez. Süren dönem, önceki dönemin yalnızca aynı uzunluktaki kısmıyla karşılaştırılır. Reaktif sınırlar (`energy_inductive_limit_pct` 20, `energy_capacitive_limit_pct` 15) Fabrika ayarları'ndadır, çünkü bağlantı gücüne göre değişir. Sözleşme gücü analizörde (`demand_limit_kw`) tutulur.
+
+**Birim fiyat ve maliyet (V013):** Tek zamanlı tarife. Fiyatlar fabrika + kalem + ay bazında elle girilir (`utilities`, `utility_prices`; `/api/utilities`, `/api/utility-prices`): doğrudan ya da fatura tutarı / miktarı olarak. Yalnızca elektrik (`code = 'electricity'`) maliyete girer; diğer kalemler tüketim verisi gelene kadar yalnızca kayıttır. Fiyatı girilmemiş ay, en son önceki ayın fiyatıyla hesaplanır ve tahmini gösterilir; öncesinde hiç fiyat yoksa o kWh maliyete girmez ve bu belirtilir. Maliyet = ölçülen kWh × birim fiyat; reaktif ceza ve güç bedeli ayrıca hesaplanmaz. kWh/adet, analizöre bağlı makinenin (hurda dahil) toplam üretimine göredir; ikisinin de ölçüldüğü süre kullanılır.
+
+**Sonraki adımlar:** (4) karbon (katsayı bekleniyor); (5) GES, su, hava, buhar, doğalgaz.

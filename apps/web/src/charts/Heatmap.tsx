@@ -12,9 +12,9 @@ export const HEATMAP_TYPES: ChartType<HeatmapType>[] = [
 ];
 
 /** Sıralı tek ton (mavi) rampa; açık = düşük OEE. Yedi sınıf, %0–100 eşit aralıklı. */
-const RAMP = ["var(--seq-100)", "var(--seq-200)", "var(--seq-300)", "var(--seq-400)", "var(--seq-500)", "var(--seq-600)", "var(--seq-700)"];
+export const RAMP = ["var(--seq-100)", "var(--seq-200)", "var(--seq-300)", "var(--seq-400)", "var(--seq-500)", "var(--seq-600)", "var(--seq-700)"];
 const color = (v: number) => RAMP[Math.min(RAMP.length - 1, Math.floor(Math.max(0, Math.min(0.9999, v)) * RAMP.length))]!;
-const inkOn = (v: number) => (v >= 3 / 7 ? "#ffffff" : "#0b0b0b");
+export const inkOn = (v: number) => (v >= 3 / 7 ? "#ffffff" : "#0b0b0b");
 
 function colLabel(label: string) {
   const m = /(\d{2}):00$/.exec(label);

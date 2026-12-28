@@ -96,7 +96,7 @@ function EdgeDialog({ edge, onClose }: { edge: Edge | "new" | null; onClose: () 
   const del = useMutation({ mutationFn: () => api(`/api/edges/${e!.id}`, { method: "DELETE" }), onSuccess: () => { void qc.invalidateQueries(); onClose(); } });
   return (
     <Dialog open={!!edge} onClose={onClose} title={e ? `Edge: ${e.code}` : "Yeni edge"}
-      footer={<>{e && <Button variant="danger" className="mr-auto" loading={del.isPending} onClick={() => del.mutate()} disabled={e.machine_count > 0} title={e.machine_count > 0 ? "Makine atanmış edge silinemez" : undefined}>Sil</Button>}
+      footer={<>{e && <Button variant="danger" className="mr-auto" loading={del.isPending} onClick={() => del.mutate()} disabled={e.machine_count + e.meter_count > 0} title={e.machine_count + e.meter_count > 0 ? "Makine veya enerji analizörü atanmış edge silinemez" : undefined}>Sil</Button>}
         <Button variant="ghost" onClick={onClose}>Vazgeç</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Kaydet</Button></>}>
       <div className="space-y-4">
         {(save.error || del.error) && <ErrorBox error={save.error || del.error} />}

@@ -9,7 +9,7 @@ from fastapi import HTTPException, status
 
 from mes_api.oee.calendar import ShiftDef, shift_instances, to_local
 
-PRESETS = ("current_shift", "today", "yesterday", "last_24h", "last_7_days", "this_week", "this_month")
+PRESETS = ("current_shift", "today", "yesterday", "last_24h", "last_7_days", "this_week", "this_month", "last_month", "this_year")
 MAX_WINDOW = timedelta(days=400)
 
 
@@ -60,6 +60,12 @@ def resolve_window(
             first = today.replace(day=1)
             nxt = (first + timedelta(days=32)).replace(day=1)
             return _local_midnight_utc(first, tz), _local_midnight_utc(nxt, tz), first.strftime("%Y-%m")
+        if preset == "last_month":
+            nxt = today.replace(day=1)
+            first = (nxt - timedelta(days=1)).replace(day=1)
+            return _local_midnight_utc(first, tz), _local_midnight_utc(nxt, tz), first.strftime("%Y-%m")
+        if preset == "this_year":
+            return _local_midnight_utc(today.replace(month=1, day=1), tz), _local_midnight_utc(today.replace(year=today.year + 1, month=1, day=1), tz), str(today.year)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"preset şunlardan biri olmalı: {', '.join(PRESETS)}")
 
     if not start or not end:

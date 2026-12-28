@@ -10,6 +10,9 @@ import type { PlantSettings } from "./lib/types";
 import { ConfiguratorPage } from "./pages/Configurator";
 import { DefinitionsPage } from "./pages/Definitions";
 import { EdgesPage } from "./pages/Edges";
+import { EnergyPage } from "./pages/Energy";
+import { EnergyMeterPage } from "./pages/EnergyMeter";
+import { EnergyReportsPage } from "./pages/EnergyReports";
 import { LiveDashboard } from "./pages/LiveDashboard";
 import { LoginPage } from "./pages/Login";
 import { MachineDetailPage } from "./pages/MachineDetail";
@@ -17,6 +20,7 @@ import { OperatorPage } from "./pages/Operator";
 import { OrdersPage } from "./pages/Orders";
 import { PlanningPage } from "./pages/Planning";
 import { ReportsPage } from "./pages/Reports";
+import { UtilityPricesPage } from "./pages/UtilityPrices";
 import { UsersPage } from "./pages/Users";
 
 function RequireAuth({ children, need }: { children: ReactNode; need?: "operate" | "configure" | "admin" }) {
@@ -45,6 +49,10 @@ const router = createBrowserRouter([
     children: [
       { index: true, element: <LiveDashboard /> },
       { path: "machines/:id", element: <MachineDetailPage /> },
+      { path: "energy", element: <EnergyPage /> },
+      { path: "energy/reports", element: <EnergyReportsPage /> },
+      { path: "energy/prices", element: <UtilityPricesPage /> },
+      { path: "energy/:id", element: <EnergyMeterPage /> },
       { path: "reports", element: <ReportsPage /> },
       { path: "orders", element: <OrdersPage /> },
       { path: "planning", element: <PlanningPage /> },

@@ -3,6 +3,7 @@
 - telemetry_partitions : saatte bir; gelecek 3 ayın aylık partition'larını garanti eder
 - telemetry_purge      : günde bir (bakım saatinde); saklama süresinden eski ham telemetriyi siler
 - telemetry_compress   : günde bir; kapanmış columnstore rowgroup'larını sıkıştırır
+- energy_purge         : günde bir; saklama süresinden eski dakikalık enerji ölçümlerini siler (15 dk tüketim kalır)
 - auth_cleanup         : günde bir; süresi dolmuş/iptal edilmiş refresh token'ları siler
 
 Birden fazla API örneği çalışırsa işler `sp_getapplock` ile tek örnekte çalışır.
@@ -71,6 +72,19 @@ def _compress(conn: pymssql.Connection) -> str:
     return ", ".join(f"{r['state_desc'].lower()}: {r['n']}" for r in rows) or "rowgroup yok"
 
 
+def _energy_purge(conn: pymssql.Connection) -> str:
+    row = fetch_one(conn, "SELECT value FROM dbo.plant_settings WHERE [key] = 'energy_minute_retention_days'")
+    days = max(1, int(row["value"])) if row else 365
+    total = 0
+    while True:   # küçük parçalarla: ingestion yazımı uzun süre kilitlenmez
+        rows = _exec(conn, """DELETE TOP (10000) FROM dbo.energy_samples_1m WHERE bucket_ts < DATEADD(day, -%s, SYSUTCDATETIME());
+                              SELECT @@ROWCOUNT AS n""", (days,))
+        n = rows[0]["n"]
+        total += n
+        if n < 10000:
+            return f"saklama {days} gün; {total} satır silindi"
+
+
 def _auth_cleanup(conn: pymssql.Connection) -> str:
     rows = _exec(conn, "EXEC dbo.usp_auth_cleanup")
     return f"{rows[0]['deleted'] if rows else 0} token silindi"
@@ -82,6 +96,7 @@ JOBS: dict[str, Job] = {
         Job("telemetry_partitions", "Gelecek ayların telemetri partition'larını oluşturur", _partitions, interval=timedelta(hours=1)),
         Job("telemetry_purge", "Saklama süresinden eski ham telemetriyi siler", _purge, daily=True),
         Job("telemetry_compress", "Columnstore rowgroup'larını sıkıştırır", _compress, daily=True),
+        Job("energy_purge", "Saklama süresinden eski dakikalık enerji ölçümlerini siler", _energy_purge, daily=True),
         Job("auth_cleanup", "Süresi dolmuş oturumları temizler", _auth_cleanup, daily=True),
     )
 }

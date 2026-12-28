@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
+  energyPayloadSchema,
   heartbeatPayloadSchema,
   machinePlcConfigSchema,
   statusPayloadSchema,
@@ -18,6 +19,7 @@ const schemas = {
   TelemetryPayload: telemetryPayloadSchema,
   StatusPayload: statusPayloadSchema,
   HeartbeatPayload: heartbeatPayloadSchema,
+  EnergyPayload: energyPayloadSchema,
   TagDefinition: tagDefinitionSchema,
   MachinePlcConfig: machinePlcConfigSchema,
 };

@@ -8,9 +8,10 @@ sekmeleri yeniden başlar.
 Yönetilen sekmeler:
     mes-edge-{edge_id}   heartbeat (edge'in makinesi olan her fabrika için bir mesaj)
     mes-line-{line_id}   hattaki her makine için S7 okuma → normalize → MQTT
+    mes-energy-{site_id} fabrikanın enerji analizörleri (PLC'deki DB_Energy → MQTT)
 
 UNS topic'leri (ARCHITECTURE §4): ``{site}/{area}/{machine}/telemetry|status`` ve
-``{site}/_edge/{edge_id}/heartbeat``. Hat topic'te yer almaz; sekmeler yine hat başınadır.
+``{site}/_edge/{edge_id}/heartbeat``, ``{site}/_meter/{meter}/telemetry|status``. Hat topic'te yer almaz; sekmeler yine hat başınadır.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
+from mes_api.energy import meter_addresses
 from mes_api.plc import parse_s7_address
 
 PAYLOAD_VERSION = 1
@@ -65,6 +67,29 @@ class LineSpec:
     machines: tuple[MachineSpec, ...] = field(default_factory=tuple)
 
 
+@dataclass(frozen=True)
+class MeterSpec:
+    """Enerji analizörü: PLC'deki DB_Energy.Meter[index]."""
+
+    code: str
+    name: str
+    site_id: int
+    site_slug: str
+    site_name: str
+    edge: str
+    host: str
+    port: int
+    rack: int
+    slot: int
+    poll_ms: int
+    db_number: int
+    meter_index: int
+
+    @property
+    def tags(self) -> tuple[TagSpec, ...]:
+        return tuple(TagSpec(name, address) for name, address in meter_addresses(self.db_number, self.meter_index))
+
+
 def node_id(*parts: object) -> str:
     """Kararlı 16 haneli onaltılık düğüm ID'si (Node-RED biçimine uygun)."""
     return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:16]
@@ -76,6 +101,10 @@ def line_tab_id(line_id: int) -> str:
 
 def edge_tab_id(edge_id: str) -> str:
     return f"{MANAGED_PREFIX}edge-{edge_id}"
+
+
+def energy_tab_id(site_id: int) -> str:
+    return f"{MANAGED_PREFIX}energy-{site_id}"
 
 
 def is_managed(node: dict) -> bool:
@@ -298,7 +327,7 @@ return [out];
 """
 
 
-def _status_func(machine: MachineSpec, topic: str) -> str:
+def _status_func(machine: MachineSpec | MeterSpec, topic: str, code_key: str = "machine_code") -> str:
     return f"""// Otomatik üretildi — S7 bağlantı durumunu retained status mesajına çevirir.
 const s = msg.status || {{}};
 let online;
@@ -307,13 +336,33 @@ else if (s.fill === "red" || (s.fill === "yellow" && s.text !== "connecting")) o
 else return null;
 if (flow.get({_js(_online_key(topic))}) === online) return null;
 flow.set({_js(_online_key(topic))}, online);
-const payload = {{ v: {PAYLOAD_VERSION}, machine_code: {_js(machine.code)}, ts: new Date().toISOString(), online }};
+const payload = {{ v: {PAYLOAD_VERSION}, {code_key}: {_js(machine.code)}, ts: new Date().toISOString(), online }};
 if (!online) payload.error = String(s.text || "offline");
 return {{ topic: {_js(topic)}, qos: 1, retain: true, payload }};
 """
 
 
-def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec) -> dict:
+def _meter_func(m: MeterSpec, base: str) -> str:
+    online_key = _js(_online_key(f"{base}/status"))
+    return f"""// Otomatik üretildi — elle düzenlemeyin (MES akış üreticisi).
+const values = {{}};
+for (const [k, v] of Object.entries(msg.payload || {{}})) {{
+    if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") values[k] = v;
+}}
+if (values.comm_ok === undefined || values.enabled === undefined || values.update_count === undefined) return null;
+const ts = new Date().toISOString();
+const out = [{{ topic: {_js(base + "/telemetry")}, qos: 1, retain: false,
+    payload: {{ v: {PAYLOAD_VERSION}, meter_code: {_js(m.code)}, ts, values }} }}];
+if (flow.get({online_key}) !== true) {{
+    flow.set({online_key}, true);
+    out.push({{ topic: {_js(base + "/status")}, qos: 1, retain: true,
+        payload: {{ v: {PAYLOAD_VERSION}, meter_code: {_js(m.code)}, ts, online: true }} }});
+}}
+return [out];
+"""
+
+
+def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec | MeterSpec) -> dict:
     """node-red-contrib-s7 bağlantı düğümü (akış üretimi ve bağlantı testi aynı ayarları kullanır)."""
     return {
         "id": id_,
@@ -341,6 +390,11 @@ def s7_endpoint(id_: str, tab: str, name: str, m: MachineSpec) -> dict:
 
 def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_id: str) -> list[dict]:
     base = f"{line.site_slug}/{line.area_slug}/{m.code}"
+    return _source_nodes(tab, m, row, mqtt_out_id, _normalize_func(m, f"{base}/telemetry", f"{base}/status"), _status_func(m, f"{base}/status"))
+
+
+def _source_nodes(tab: str, m: MachineSpec | MeterSpec, row: int, mqtt_out_id: str, normalize: str, status: str) -> list[dict]:
+    """Bir PLC kaynağının düğümleri: S7 okuma → normalize → MQTT ve bağlantı durumu → MQTT."""
     y = 60 + row * 120
     endpoint_id = node_id(tab, m.code, "endpoint")
     s7in_id = node_id(tab, m.code, "s7in")
@@ -369,7 +423,7 @@ def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_
             "type": "function",
             "z": tab,
             "name": f"{m.code} → telemetry",
-            "func": _normalize_func(m, f"{base}/telemetry", f"{base}/status"),
+            "func": normalize,
             "outputs": 1,
             "timeout": 0,
             "noerr": 0,
@@ -395,7 +449,7 @@ def _machine_nodes(tab: str, line: LineSpec, m: MachineSpec, row: int, mqtt_out_
             "type": "function",
             "z": tab,
             "name": f"{m.code} → status",
-            "func": _status_func(m, f"{base}/status"),
+            "func": status,
             "outputs": 1,
             "timeout": 0,
             "noerr": 0,
@@ -429,6 +483,30 @@ def build_line_flow(line: LineSpec, edge_id: str, mqtt: MqttOptions = MqttOption
     ]
     for row, machine in enumerate(sorted(machines, key=lambda m: m.code)):
         nodes.extend(_machine_nodes(tab, line, machine, row, mqtt_out["id"]))
+    return nodes
+
+
+def build_energy_flow(meters: list[MeterSpec], edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dict]:
+    """Bir fabrikanın, bu edge'in okuduğu enerji analizörleri (tek sekme)."""
+    site_id, site_name = meters[0].site_id, meters[0].site_name
+    tab = energy_tab_id(site_id)
+    broker_nodes = _broker(tab, f"vmes-{edge_id}-energy-{site_id}", "EMQX (enerji)", mqtt)
+    mqtt_out = _mqtt_out(tab, broker_nodes[-1]["id"], 60 + (len(meters) - 1) * 60)
+    nodes: list[dict] = [
+        {
+            "id": tab,
+            "type": "tab",
+            "label": f"MES · Enerji {site_name}",
+            "disabled": False,
+            "info": "Otomatik üretildi: enerji analizörleri. Elle yapılan değişiklikler bir sonraki deploy'da silinir.",
+            "env": [],
+        },
+        *broker_nodes,
+        mqtt_out,
+    ]
+    for row, m in enumerate(sorted(meters, key=lambda m: m.code)):
+        base = f"{m.site_slug}/_meter/{m.code}"
+        nodes.extend(_source_nodes(tab, m, row, mqtt_out["id"], _meter_func(m, base), _status_func(m, f"{base}/status", "meter_code")))
     return nodes
 
 
@@ -496,12 +574,16 @@ def build_edge_flow(edge_id: str, sites: list[str], mqtt: MqttOptions = MqttOpti
     ]
 
 
-def build_managed_flows(lines: list[LineSpec], edge_id: str, mqtt: MqttOptions = MqttOptions()) -> list[dict]:
+def build_managed_flows(lines: list[LineSpec], edge_id: str, mqtt: MqttOptions = MqttOptions(),
+                        meters: list[MeterSpec] | None = None) -> list[dict]:
     """Belirli bir edge'in yönettiği tüm sekmeler ve düğümler (yalnızca makinesi olan hatlar)."""
     nodes = build_edge_flow(edge_id, edge_sites(lines, edge_id), mqtt)
     for line in sorted(lines, key=lambda l: l.id):
         if any(m.edge == edge_id for m in line.machines):
             nodes.extend(build_line_flow(line, edge_id, mqtt))
+    mine = [m for m in meters or [] if m.edge == edge_id]
+    for site_id in sorted({m.site_id for m in mine}):
+        nodes.extend(build_energy_flow([m for m in mine if m.site_id == site_id], edge_id, mqtt))
     return nodes
 
 

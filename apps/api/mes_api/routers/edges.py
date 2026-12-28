@@ -67,12 +67,14 @@ class EdgeOut(BaseModel):
     notes: str | None
     created_at: UtcDatetime
     machine_count: int
+    meter_count: int
     machines: list[str]
 
 
 _SELECT = """
 SELECT e.id, e.code, e.name, e.kind, e.nodered_url, e.is_active, e.notes, e.created_at,
        (SELECT COUNT(*) FROM dbo.machine_plc_configs c WHERE c.edge_id = e.id) AS machine_count,
+       (SELECT COUNT(*) FROM dbo.energy_meters em WHERE em.edge_id = e.id) AS meter_count,
        ISNULL((SELECT STRING_AGG(m.code, ',') WITHIN GROUP (ORDER BY m.code)
                FROM dbo.machine_plc_configs c JOIN dbo.machines m ON m.id = c.machine_id WHERE c.edge_id = e.id), '') AS machines
 FROM dbo.edges e
