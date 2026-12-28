@@ -1,6 +1,6 @@
 """Enerji analizörleri: tanımlar ve son durum (ARCHITECTURE §14.3).
 
-Analizörü PLC okur ve DB_Energy'ye yazar; bu yüzden tanım, PLC adresi + DB numarası + sıradan oluşur.
+Analizörü PLC okur ve bir DB'ye yazar; bu yüzden tanım, PLC adresi + DB numarası + başlangıç ofseti + düzenden oluşur.
 """
 
 from __future__ import annotations
@@ -16,9 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from mes_api import crud
 from mes_api.db import fetch_all, fetch_one
 from mes_api.deps import any_user, can_configure, get_db
+from mes_api.energy import Layout, meter_addresses
 from mes_api.oee.calendar import to_local
 from mes_api.oee.repository import plant_timezone
 from mes_api.oee.window import iso, resolve_window, utcnow
+from mes_api.plc import AddressError, parse_s7_address
 from mes_api.routers.hierarchy import HOST, Name, Slug, resolve_edge, resolve_site
 from mes_api.types import UtcDatetime
 
@@ -31,10 +33,16 @@ Slot = Annotated[int, Field(ge=0, le=31)]
 PollMs = Annotated[int, Field(ge=1000, le=60000)]
 DbNumber = Annotated[int, Field(ge=1, le=65535)]
 MeterIndex = Annotated[int, Field(ge=1, le=409, description="DB_Energy.Meter[n]")]
+DbOffset = Annotated[int, Field(ge=0, le=65534, multiple_of=2, description="Yapının DB içindeki başlangıç baytı")]
+EnergyUnit = Literal["Wh", "kWh"]
+PowerUnit = Literal["W", "kW"]
+StatusOk = Annotated[int, Field(ge=0, le=65535, description="Haberleşme sağlıklıyken status değeri; boşsa status değerlendirilmez")]
+EnergyAddress = Annotated[str, Field(max_length=32, description="Tüketim sayacı yapının dışındaysa S7 adresi")]
 MaxPower = Annotated[int, Field(ge=1, le=1_000_000, description="Bu gücün üstüne karşılık gelen sayaç sıçraması tüketim sayılmaz")]
 DemandLimit = Annotated[int, Field(ge=1, le=1_000_000, description="Sözleşme gücü (kW)")]
-# ok | plc_offline (PLC okunamıyor) | comm_error (PLC analizörü okuyamıyor) | stale (ölçüm yenilenmiyor) | no_data | inactive
-MeterState = Literal["ok", "plc_offline", "comm_error", "stale", "no_data", "inactive"]
+# ok | plc_offline (PLC okunamıyor) | comm_error (PLC analizörü okuyamıyor) | off (analizör enerjisiz; hata yok) |
+# stale (ölçüm yenilenmiyor) | no_data | inactive
+MeterState = Literal["ok", "plc_offline", "comm_error", "off", "stale", "no_data", "inactive"]
 
 
 class MeterIn(BaseModel):
@@ -56,10 +64,17 @@ class MeterIn(BaseModel):
     poll_ms: PollMs = 5000
     db_number: DbNumber
     meter_index: MeterIndex = 1
+    db_offset: DbOffset = 0
+    layout: Layout = "vmes"
+    # Yalnızca energy_suite: birimler orada zorunludur (yanlış birim tüketimi 1000 kat saptırır)
+    energy_unit: EnergyUnit | None = None
+    power_unit: PowerUnit | None = None
+    status_ok: StatusOk | None = None
+    energy_address: EnergyAddress | None = None
 
 
 class MeterPatch(BaseModel):
-    """Kod (MQTT kimliği) ve fabrika değiştirilemez. machine_id, parent_id, model ve demand_limit_kw null ile temizlenir."""
+    """Kod (MQTT kimliği) ve fabrika değiştirilemez. _NULLABLE alanları null ile temizlenir."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -79,9 +94,16 @@ class MeterPatch(BaseModel):
     poll_ms: PollMs | None = None
     db_number: DbNumber | None = None
     meter_index: MeterIndex | None = None
+    db_offset: DbOffset | None = None
+    layout: Layout | None = None
+    energy_unit: EnergyUnit | None = None
+    power_unit: PowerUnit | None = None
+    status_ok: StatusOk | None = None
+    energy_address: EnergyAddress | None = None
 
 
-_NULLABLE = {"machine_id", "parent_id", "model", "demand_limit_kw"}
+_NULLABLE = {"machine_id", "parent_id", "model", "demand_limit_kw", "energy_unit", "power_unit", "status_ok", "energy_address"}
+_SUITE_ONLY = ("energy_unit", "power_unit", "status_ok", "energy_address")
 
 
 class MeterOut(BaseModel):
@@ -106,6 +128,12 @@ class MeterOut(BaseModel):
     poll_ms: int
     db_number: int
     meter_index: int
+    db_offset: int
+    layout: Layout
+    energy_unit: EnergyUnit | None
+    power_unit: PowerUnit | None
+    status_ok: int | None
+    energy_address: str | None
     state: MeterState
     error_code: int | None
     last_seen_ts: UtcDatetime | None
@@ -117,6 +145,7 @@ class MeterOut(BaseModel):
 _SELECT = """
 SELECT em.id, em.code, em.name, em.site_id, em.machine_id, m.code AS machine_code, em.parent_id, em.model, em.is_active, em.sort_order,
        em.max_power_kw, em.demand_limit_kw, em.edge_id, e.code AS edge_code, em.host, em.port, em.rack, em.slot, em.poll_ms, em.db_number, em.meter_index,
+       em.db_offset, em.layout, em.energy_unit, em.power_unit, em.status_ok, em.energy_address,
        st.plc_online, st.comm_ok, st.error_code, st.last_seen_ts, st.last_update_ts, st.values_json, SYSUTCDATETIME() AS now_ts
 FROM dbo.energy_meters em
 JOIN dbo.edges e ON e.id = em.edge_id
@@ -126,7 +155,7 @@ LEFT JOIN dbo.energy_meter_status st ON st.meter_id = em.id
 
 
 def meter_state(is_active: bool, poll_ms: int, plc_online: bool | None, comm_ok: bool | None,
-                last_seen: datetime | None, last_update: datetime | None, now: datetime) -> MeterState:
+                last_seen: datetime | None, last_update: datetime | None, now: datetime, zero_means_off: bool = False) -> MeterState:
     if not is_active:
         return "inactive"
     if plc_online is None:
@@ -135,7 +164,7 @@ def meter_state(is_active: bool, poll_ms: int, plc_online: bool | None, comm_ok:
     if not plc_online or last_seen is None or now - last_seen > timeout:
         return "plc_offline"
     if not comm_ok:
-        return "comm_error"
+        return "off" if zero_means_off else "comm_error"
     # PLC analizörü edge'in okumasından seyrek okuyabilir; en az 2 dk tanınır
     if last_update is None or now - last_update > max(timeout, timedelta(minutes=2)):
         return "stale"
@@ -144,8 +173,10 @@ def meter_state(is_active: bool, poll_ms: int, plc_online: bool | None, comm_ok:
 
 def _out(row: dict) -> dict:
     plc_online, comm_ok, now, raw = (row.pop(k) for k in ("plc_online", "comm_ok", "now_ts", "values_json"))
+    # Energy Suite: status hata bildirmiyorken ölçüm geçersizse gerilim ve frekans 0'dır (akış üreticisi, comm_ok)
+    off = row["layout"] == "energy_suite" and not row["error_code"] and not row["status_ok"]
     return {**row, "values": json.loads(raw) if raw else None,
-            "state": meter_state(row["is_active"], row["poll_ms"], plc_online, comm_ok, row["last_seen_ts"], row["last_update_ts"], now)}
+            "state": meter_state(row["is_active"], row["poll_ms"], plc_online, comm_ok, row["last_seen_ts"], row["last_update_ts"], now, off)}
 
 
 def _get(conn: pymssql.Connection, meter_id: int) -> dict:
@@ -157,6 +188,29 @@ def _get(conn: pymssql.Connection, meter_id: int) -> dict:
 
 def _unprocessable(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
+
+
+def _source(data: dict) -> dict:
+    """PLC kaynağını denetler; düzene ait olmayan alanlar temizlenmiş hâliyle döner."""
+    if data["layout"] == "vmes":
+        clean = dict.fromkeys(_SUITE_ONLY)
+    else:
+        if not data["energy_unit"] or not data["power_unit"]:
+            raise _unprocessable("Energy Suite düzeninde enerji ve güç birimi seçilmeli")
+        clean = {k: data[k] for k in _SUITE_ONLY}
+        clean["energy_address"] = (clean["energy_address"] or "").strip() or None
+    try:
+        if clean["energy_address"]:
+            a = parse_s7_address(clean["energy_address"])
+            if a.type not in ("LREAL", "DWORD", "DINT") or a.count:
+                raise _unprocessable("Endeks adresi LREAL, DWORD veya DINT olmalı (ör. DB120,LREAL2538)")
+            clean["energy_address"] = a.format()
+        for _, address in meter_addresses(data["db_number"], data["meter_index"], data["db_offset"], data["layout"], clean["energy_address"]):
+            if parse_s7_address(address).byte_range()[1] > 65536:
+                raise AddressError("Analizör yapısı DB sınırını (65536 bayt) aşıyor")
+    except AddressError as e:
+        raise _unprocessable(str(e)) from e
+    return clean
 
 
 def _machine_site(conn: pymssql.Connection, machine_id: int) -> int:
@@ -278,6 +332,7 @@ def history(meter_id: int, preset: Preset = "today", max_points: int = Query(def
 @router.post("/meters", response_model=MeterOut, status_code=201, dependencies=[Depends(can_configure)])
 def create_meter(body: MeterIn, conn: pymssql.Connection = Depends(get_db)) -> dict:
     data = body.model_dump()
+    data.update(_source(data))
     machine_site = _machine_site(conn, body.machine_id) if body.machine_id is not None else None
     data["site_id"] = resolve_site(conn, body.site_id if body.site_id is not None else machine_site)
     if machine_site is not None and machine_site != data["site_id"]:
@@ -300,6 +355,7 @@ def update_meter(meter_id: int, body: MeterPatch, conn: pymssql.Connection = Dep
         _check_parent(conn, changes["parent_id"], current["site_id"], meter_id)
     if "edge_id" in changes:
         resolve_edge(conn, changes["edge_id"])
+    changes.update(_source({**current, **changes}))
     crud.update(conn, "energy_meters", meter_id, changes, touch_updated_at=True)
     conn.commit()
     return _get(conn, meter_id)

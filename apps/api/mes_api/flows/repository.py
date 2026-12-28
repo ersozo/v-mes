@@ -46,7 +46,7 @@ def load_edges(conn: pymssql.Connection, active_only: bool = True) -> list[EdgeR
 def load_meter_specs(conn: pymssql.Connection) -> list[MeterSpec]:
     return [MeterSpec(**r) for r in fetch_all(conn, """
         SELECT em.code, em.name, em.site_id, s.slug AS site_slug, s.name AS site_name, e.code AS edge, em.host, em.port, em.rack, em.slot,
-               em.poll_ms, em.db_number, em.meter_index
+               em.poll_ms, em.db_number, em.meter_index, em.db_offset, em.layout, em.energy_unit, em.power_unit, em.status_ok, em.energy_address
         FROM dbo.energy_meters em
         JOIN dbo.sites s ON s.id = em.site_id
         JOIN dbo.edges e ON e.id = em.edge_id

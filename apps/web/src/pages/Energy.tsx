@@ -15,7 +15,7 @@ import { fixed, kilo, powerFactor, topLevel, type EnergyConsumption, type Energy
 import { dateTime, num } from "../lib/format";
 import { useUrlState } from "../lib/url-state";
 
-const problem = (m: EnergyMeter) => m.state !== "ok" && m.state !== "inactive";
+const problem = (m: EnergyMeter) => m.state !== "ok" && m.state !== "off" && m.state !== "inactive";
 
 export function EnergyPage() {
   const { user } = useAuth();
@@ -32,6 +32,7 @@ export function EnergyPage() {
   const top = topLevel(all);
   const live = top.filter((m) => m.state === "ok");
   const problems = all.filter(problem);
+  const off = all.filter((m) => m.state === "off").length;
   const q = search.trim().toLocaleLowerCase("tr");
   const rows = all.filter((m) => (filter === "all" || problem(m)) && (!q || [m.name, m.code, m.machine_code ?? "", m.host].some((x) => x.toLocaleLowerCase("tr").includes(q))));
   const waiting = all.some((m) => m.state === "no_data");
@@ -48,7 +49,7 @@ export function EnergyPage() {
             <StatTile label="Anlık toplam güç" value={live.length ? `${fixed(live.reduce((s, m) => s + (m.values?.p_total ?? 0), 0) / 1000, 1)} kW` : "—"}
               sub={live.length === top.length ? "Üst sayacı olmayan analizörlerin toplamı" : `${top.length} ana analizörden ${live.length} tanesinin toplamı`} />
             <StatTile label="Bugünkü tüketim" value={today.data ? `${num(top.reduce((s, m) => s + (kwh.get(m.id)?.kwh ?? 0), 0), 1)} kWh` : "—"} sub="Üst sayacı olmayan analizörlerin toplamı" />
-            <StatTile label="Çalışan analizör" value={`${all.filter((m) => m.state === "ok").length} / ${all.filter((m) => m.is_active).length}`} sub={problems.length ? `${problems.length} analizörde sorun var` : "Hepsinden veri geliyor"} />
+            <StatTile label="Çalışan analizör" value={`${all.filter((m) => m.state === "ok").length} / ${all.filter((m) => m.is_active).length}`} sub={problems.length ? `${problems.length} analizörde sorun var` : off ? `${off} analizör kapalı` : "Hepsinden veri geliyor"} />
           </div>
           {waiting && configure && (
             <p className="mt-3 text-[13px] text-ink-2">Bazı analizörlerden henüz veri gelmedi. Yeni tanımladıysanız <Link to="/configurator" className="font-medium text-accent hover:underline">PLC konfigüratöründen akışı dağıtın</Link>.</p>

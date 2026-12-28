@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { change, fixed, groupsFor, limitState, meterTree, niceTicks, periodText, powerFactor, priceNote, timeTicks, topLevel, unbalance } from "../energy";
+import { change, fixed, groupsFor, limitState, meterTree, niceTicks, periodText, powerFactor, priceNote, timeTicks, topLevel, unbalance, hexWord, parseWord } from "../energy";
 
 describe("enerji göstergeleri", () => {
   it("güç faktörü: yük yoksa tanımsız, ters yönde pozitif, 1'i aşmaz", () => {
@@ -62,5 +62,14 @@ describe("enerji göstergeleri", () => {
   it("sayı biçimi", () => {
     expect(fixed(1234.567, 2)).toBe("1.234,57");
     expect(fixed(null, 2)).toBe("—");
+  });
+});
+
+describe("word girişi", () => {
+  it("TIA, 0x ve ondalık biçimleri okur; geçersizi ayırır", () => {
+    expect([parseWord("16#80C8"), parseWord("0x0"), parseWord(" 65535 ")]).toEqual([0x80c8, 0, 65535]);
+    expect(parseWord(" ")).toBeNull();
+    expect([parseWord("65536"), parseWord("80C8"), parseWord("-1")]).toEqual([undefined, undefined, undefined]);
+    expect(hexWord(0)).toBe("16#0000");
   });
 });

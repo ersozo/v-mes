@@ -1,6 +1,6 @@
 // Tekil analizör: anlık değerler, güç kalitesi, eğriler ve tüketim.
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChartColumn, Settings2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ChartColumn, PowerOff, Settings2, TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ConsumptionBars, consumptionLegend, ConsumptionTable, EnergyLines, EnergyLinesTable, measureLegend, MEASURES, type EnergyMeasure } from "../charts/Energy";
@@ -13,7 +13,7 @@ import { useSites } from "../components/SitePicker";
 import { Button, Card, ErrorBox, PageHeader, Segmented, Spinner, Table } from "../components/ui";
 import { api } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
-import { fixed, kilo, powerFactor, unbalance, type EnergyHistory, type EnergyMeter } from "../lib/energy";
+import { fixed, hexWord, kilo, powerFactor, unbalance, type EnergyHistory, type EnergyMeter } from "../lib/energy";
 import { dateTime, num, pct } from "../lib/format";
 import { useUrlState } from "../lib/url-state";
 
@@ -48,6 +48,8 @@ export function EnergyMeterPage() {
   const v = m.values ?? {};
   const ok = m.state === "ok";
   const has = m.values !== null;
+  // Energy Suite yapısı tek bir toplam reaktif enerji verir; endüktif / kapasitif ayrılamaz
+  const suite = m.layout === "energy_suite";
   const h = history.data;
   const parent = siblings.data?.find((x) => x.id === m.parent_id);
   const reactive = h && h.totals.kwh > 0 ? { ind: h.totals.inductive_kvarh / h.totals.kwh, cap: h.totals.capacitive_kvarh / h.totals.kwh } : null;
@@ -63,11 +65,11 @@ export function EnergyMeterPage() {
         actions={<><LinkButton to={`/energy/reports?site=${m.site_id}&meter=${m.id}`} icon={<ChartColumn className="size-4" />}>Rapor</LinkButton>{configure && <Button icon={<Settings2 className="size-4" />} onClick={() => setEdit(true)}>Düzenle</Button>}</>} />
 
       {!ok && (
-        <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-line bg-surface-2 p-3 text-ink-2">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[var(--status-serious)]" aria-hidden />
+        <div role={m.state === "off" ? "status" : "alert"} className="mb-4 flex items-start gap-3 rounded-lg border border-line bg-surface-2 p-3 text-ink-2">
+          {m.state === "off" ? <PowerOff className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden /> : <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[var(--status-serious)]" aria-hidden />}
           <span>
             {METER_STATE[m.state].help}
-            {m.state === "comm_error" && !!m.error_code && <> Modbus hata kodu: <span className="font-mono">16#{m.error_code.toString(16).toUpperCase().padStart(4, "0")}</span>.</>}
+            {m.state === "comm_error" && !!m.error_code && <> {suite ? "Status" : "Modbus hata kodu"}: <span className="font-mono">{hexWord(m.error_code)}</span>.</>}
             {has && " Aşağıdaki anlık değerler son geçerli ölçümdür."}
           </span>
         </div>
@@ -109,7 +111,8 @@ export function EnergyMeterPage() {
             <Detail label="Üst sayaç" value={parent ? <Link className="text-accent hover:underline" to={`/energy/${parent.id}`}>{parent.name}</Link> : "—"} />
             <Detail label="Sözleşme gücü" value={m.demand_limit_kw ? `${num(m.demand_limit_kw)} kW` : "—"} />
             <Detail label="Model" value={m.model ?? "—"} />
-            <Detail label="PLC" value={<span className="font-mono text-[12px]">{m.host} · DB{m.db_number} [{m.meter_index}]</span>} />
+            <Detail label="PLC" value={<span className="font-mono text-[12px]">{m.host} · DB{m.db_number} {suite || m.db_offset > 0 ? `@ ${m.db_offset}` : ""}{suite ? "" : ` [${m.meter_index}]`}</span>} />
+            {suite && <Detail label="Status" value={<span className="font-mono">{m.error_code === null ? "—" : hexWord(m.error_code)}</span>} />}
           </dl>
         </Card>
       </div>
@@ -121,8 +124,8 @@ export function EnergyMeterPage() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile label="Tüketim" value={h ? `${num(h.totals.kwh, 1)} kWh` : "—"} sub={h && h.totals.gap_kwh > 0 ? `${num(h.totals.gap_kwh, 1)} kWh kesinti sonrası` : undefined} />
         <StatTile label="En yüksek demand" value={h?.totals.max_demand_kw != null ? `${num(h.totals.max_demand_kw, 1)} kW` : "—"} sub="15 dakikalık ortalama güç" />
-        <StatTile label="Endüktif oran" value={pct(reactive?.ind)} sub="Reaktif (Q1) / aktif enerji" />
-        <StatTile label="Kapasitif oran" value={pct(reactive?.cap)} sub="Reaktif (Q4) / aktif enerji" />
+        <StatTile label={suite ? "Reaktif oran" : "Endüktif oran"} value={pct(reactive?.ind)} sub={suite ? "Toplam reaktif / aktif enerji" : "Reaktif (Q1) / aktif enerji"} />
+        <StatTile label="Kapasitif oran" value={suite ? "—" : pct(reactive?.cap)} sub={suite ? "Bu analizörde ayrı ölçülmüyor" : "Reaktif (Q4) / aktif enerji"} />
       </div>
       <div className="mt-4 space-y-4">
         <ChartCard id="energy-lines" title={MEASURES[shown].label} subtitle={h && h.step_minutes > 1 ? `${h.step_minutes} dakikalık ortalamalar` : "Dakikalık ortalamalar"}

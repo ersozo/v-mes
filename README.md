@@ -123,11 +123,13 @@ Her makinenin PLC'si, o makinedeki **edge gateway** (HUBBOX içindeki Node-RED) 
 
 ### Enerji analizörü ekleme
 
-Analizörü PLC okur; V-MES yalnızca PLC'deki `DB_Energy` bloğunu okur.
+Analizörü PLC okur; V-MES yalnızca PLC'deki DB'yi okur.
+
+**PLC'de hazır Energy Suite yapısı (`EnS_typeEnergyAdv`) varsa** PLC'de değişiklik gerekmez: 1. adımı atlayın, 2. adımda **Veri düzeni → Siemens Energy Suite** seçin; yapının bulunduğu DB'nin numarasını ve `voltage1N` alanının ofsetini girin (ör. DB120, 2408). Makine kapanınca `totalActEnergy` sıfırlanıyorsa **Endeks adresi** alanına kalıcı sayacı yazın (ör. `DB120,LREAL2538`). DB optimize edilmemiş olmalıdır. Birimler kWh ve kW olarak gelir; analizörün ekranıyla karşılaştırın; yanlış birim tüketimi 1000 kat saptırır.
 
 1. [docs/plc/EnergyMeter.scl](docs/plc/EnergyMeter.scl) dosyasını TIA Portal'da **External source files** altına ekleyip blokları üretin; PLC programı analizör değerlerini dosyanın başındaki kurallara göre yazsın.
-2. **Enerji → Analizör ekle**: PLC adresi, DB numarası, sıra (mühendis veya yönetici). Ana sayacın altındaki analizörlere **üst sayaç** seçin; yoksa toplamda iki kez sayılırlar.
-3. Node-RED akışını dağıtın (PLC konfigüratörü → **Dağıt**). Enerji ekranında durum **Çalışıyor** olmalı; **Analizör okunamıyor** PLC'nin analizörle haberleşemediğini gösterir.
+2. **Enerji → Analizör ekle**: PLC adresi, veri düzeni, DB numarası, başlangıç ofseti, sıra (mühendis veya yönetici). Ana sayacın altındaki analizörlere **üst sayaç** seçin; yoksa toplamda iki kez sayılırlar.
+3. Node-RED akışını dağıtın (PLC konfigüratörü → **Dağıt**). Enerji ekranında durum **Çalışıyor** olmalı; **Analizör okunamıyor** PLC'nin analizörle haberleşemediğini gösterir. Energy Suite düzeninde gerilim ve frekans 0 iken `status` hata bildirmiyorsa **Enerji yok / makine kapalı** görünür.
 4. Raporlar: **Enerji → Raporlar**. Reaktif ceza sınırlarını (**Tanımlar → Fabrika ayarları**) ve ana sayacın sözleşme gücünü elektrik tarifenize göre girin.
 5. Maliyet: **Enerji → Birim fiyatlar** sayfasına her ay faturadaki fiyatları girin (mühendis veya yönetici).
 

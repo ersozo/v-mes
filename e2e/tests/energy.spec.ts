@@ -49,6 +49,33 @@ test.describe("enerji", () => {
     await editDialog.getByRole("button", { name: "Silmeyi onayla" }).click();
     await expect(row).toHaveCount(0);
   });
+
+  test("Energy Suite düzeni: DB'nin ortasından okunur; formda birim seçimi zorunlu", async ({ page }) => {
+    await login(page);
+    await page.goto("/energy");
+    const row = page.getByRole("row").filter({ hasText: "ust-panel" });
+    await expect(row.getByText("Çalışıyor")).toBeVisible({ timeout: 20_000 });
+    await row.getByRole("button", { name: "Üst Panel Hattı düzenle" }).click();
+    const dialog = page.getByRole("dialog", { name: "Analizör: Üst Panel Hattı" });
+    await expect(dialog.getByLabel("Başlangıç ofseti")).toHaveValue("2408");
+    await expect(dialog.getByLabel("Endeks adresi")).toHaveValue("DB120,LREAL2538");
+    await dialog.getByLabel("Enerji birimi").selectOption("");
+    await expect(dialog.getByRole("button", { name: "Kaydet" })).toBeDisabled();
+    await dialog.getByRole("button", { name: "Vazgeç" }).click();
+    await row.getByRole("link", { name: "Üst Panel Hattı" }).click();
+    await expect(page.getByRole("row", { name: /Gerilim \(V\)/ })).toContainText(/2[23]\d,\d/);
+    await expect(page.getByText("simulator · DB120 @ 2408")).toBeVisible();
+  });
+
+  test("Energy Suite: makine kapanınca gri durum görünür, sonra düzelir", async ({ page, request }) => {
+    await login(page);
+    await page.goto("/energy");
+    const row = page.getByRole("row").filter({ hasText: "ust-panel" });
+    await expect(row.getByText("Çalışıyor")).toBeVisible({ timeout: 20_000 });
+    await request.post(`${SIM}/machines/ust-panel/meter-off?seconds=20`);
+    await expect(row.getByText("Enerji yok / makine kapalı")).toBeVisible({ timeout: 25_000 });
+    await expect(row.getByText("Çalışıyor")).toBeVisible({ timeout: 40_000 });
+  });
 });
 
 test.describe("enerji raporları", () => {

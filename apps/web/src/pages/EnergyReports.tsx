@@ -59,6 +59,9 @@ export function EnergyReportsPage() {
   const s = r?.summary;
   const card = { loading: q.isFetching && (!r || q.isPlaceholderData), error: q.error, empty: !!r && !r.series.some((x) => x.kwh > 0) };
   const prevText = r ? `${dateTime(r.previous.from)} – ${dateTime(r.previous.to)}` : "";
+  // Energy Suite analizörleri tek bir toplam reaktif enerji verir (endüktif sütununda); kapasitif ayrılamaz
+  const suite = (meters.data ?? []).filter((m) => m.layout === "energy_suite");
+  const suiteInTotal = suite.filter((m) => (meter ? String(m.id) === meter : r?.meters.some((x) => x.id === m.id && x.in_total)));
   const setRange = (f: string, t: string) => setParams({ from: f, to: t, group: null });
 
   return (
@@ -103,6 +106,12 @@ export function EnergyReportsPage() {
             <StatTile label="Endüktif oran" value={pct(s?.inductive_ratio)} sub={r && <Limit value={s?.inductive_ratio} limit={r.limits.inductive} text={`Sınır ${pct(r.limits.inductive, 0)}`} />} />
             <StatTile label="Kapasitif oran" value={pct(s?.capacitive_ratio)} sub={r && <Limit value={s?.capacitive_ratio} limit={r.limits.capacitive} text={`Sınır ${pct(r.limits.capacitive, 0)}`} />} />
           </div>
+          {suiteInTotal.length > 0 && (
+            <p role="note" className="mt-3 flex items-start gap-2 text-[13px] text-ink-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[var(--status-warning)]" aria-hidden />
+              <span>{suiteInTotal.map((m) => m.name).join(", ")}: yalnızca toplam reaktif enerji ölçülüyor ve tamamı endüktif sayılıyor. Reaktif oranları ceza takibi için kullanmayın.</span>
+            </p>
+          )}
 
           <div className="mt-4 space-y-4">
             <ChartCard id="energy-report-consumption" title="Tüketim" subtitle={`${GROUP_TEXT[group]}, ${unit === "cost" ? "₺" : "kWh"}`} {...card} legend={consumptionReportLegend(r, withPrev)}
@@ -123,7 +132,7 @@ export function EnergyReportsPage() {
                 {() => r.heatmap && <EnergyHeatmap days={r.heatmap} />}
               </ChartCard>
             )}
-            {r && r.meters.length > 0 && <MeterBreakdown r={r} withPrev={withPrev} csv={`${path}&format=csv&part=meters`} selected={meter} onSelect={(id) => setMeter(String(id))} />}
+            {r && r.meters.length > 0 && <MeterBreakdown r={r} suiteIds={new Set(suite.map((m) => m.id))} withPrev={withPrev} csv={`${path}&format=csv&part=meters`} selected={meter} onSelect={(id) => setMeter(String(id))} />}
           </div>
         </>
       )}
@@ -148,7 +157,7 @@ function Limit({ value, limit, text }: { value: number | null | undefined; limit
   return <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">{badge}<span>{text}</span></span>;
 }
 
-function MeterBreakdown({ r, withPrev, csv, selected, onSelect }: { r: EnergyReport; withPrev: boolean; csv: string; selected: string; onSelect: (id: number) => void }) {
+function MeterBreakdown({ r, suiteIds, withPrev, csv, selected, onSelect }: { r: EnergyReport; suiteIds: Set<number>; withPrev: boolean; csv: string; selected: string; onSelect: (id: number) => void }) {
   const total = r.meters.filter((m) => m.in_total).reduce((a, m) => a + m.kwh, 0);
   const cell = (value: number | null, limit: number | null, text: string) => {
     const over = limitState(value, limit) === "over";
@@ -178,7 +187,7 @@ function MeterBreakdown({ r, withPrev, csv, selected, onSelect }: { r: EnergyRep
                 <td className="text-right">{cell(m.max_demand_kw, m.demand_limit_kw, fixed(m.max_demand_kw, 1))}</td>
                 <td className="whitespace-nowrap text-ink-2">{dateTime(m.max_demand_ts)}</td>
                 <td className="text-right">{cell(m.inductive_ratio, r.limits.inductive, pct(m.inductive_ratio))}</td>
-                <td className="text-right">{cell(m.capacitive_ratio, r.limits.capacitive, pct(m.capacitive_ratio))}</td>
+                <td className="text-right">{suiteIds.has(m.id) ? <span title="Bu analizörde ayrı ölçülmüyor">—</span> : cell(m.capacitive_ratio, r.limits.capacitive, pct(m.capacitive_ratio))}</td>
                 <td className="text-right" title={m.production_count ? `${num(m.production_count)} adet` : undefined}>{m.kwh_per_piece === null ? "—" : fixed(m.kwh_per_piece, m.kwh_per_piece < 1 ? 4 : 2)}</td>
               </tr>
             );
