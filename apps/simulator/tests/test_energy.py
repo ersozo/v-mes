@@ -76,7 +76,7 @@ def test_power_off_zeroes_structure_but_keeps_index():
     m.power_off(60)
     m.step(30, running=True)
     m.write_db(db)
-    assert not any(db[2408:2538]) and abs(util.get_lreal(db, 2538) - 110) < 0.01
+    assert not any(db[2408:2536]) and util.get_word(db, 2536) == 0xFFFF and abs(util.get_lreal(db, 2538) - 110) < 0.01
     m.step(31, running=True)
     m.step(36, running=True)
     m.write_db(db)

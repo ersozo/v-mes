@@ -105,6 +105,7 @@ class EnergyModel:
         o = self.config.offset
         if self.off_remaining > 0:
             db[o:o + ENERGY_SUITE_SIZE - 8] = bytes(ENERGY_SUITE_SIZE - 8)
+            util.set_word(db, o + 128, 0xFFFF)   # status'un başlangıç değeri
             return
         if self.comm_error_remaining > 0:   # değerler son okunan hâliyle kalır
             util.set_word(db, o + 128, MODBUS_TIMEOUT)
