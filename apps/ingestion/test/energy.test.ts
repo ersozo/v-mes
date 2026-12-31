@@ -24,6 +24,9 @@ describe("counterDelta", () => {
     [4_294_967_290, 4, 1000, { delta: 10, event: "wrap" }],
     [900_000, 30, 1000, { delta: 30, event: "reset" }],
     [900_000, 500_000, 1000, { delta: 0, event: "anomaly" }],
+    // Birim kWh → Wh değişince 32 biti aşan endeks 1000 kat düşer; negatif artış yazılırsa bütün analizörlerin kaydı durur
+    [31_686_839_060, 31_686_839, 1000, { delta: 0, event: "anomaly" }],
+    [31_686_839_060, 0, 1000, { delta: 0, event: "reset" }],
   ])("%d → %d", (prev, value, limit, expected) => {
     expect(counterDelta(prev, value, limit)).toEqual(expected);
   });

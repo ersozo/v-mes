@@ -84,7 +84,8 @@ export type EnergyCounterEvent = "wrap" | "reset" | "anomaly";
 export function counterDelta(prev: number, value: number, limit: number): { delta: number; event?: EnergyCounterEvent } {
   const d = value - prev;
   if (d >= 0) return d > limit ? { delta: 0, event: "anomaly" } : { delta: d };
-  if (UDINT + d <= limit) return { delta: UDINT + d, event: "wrap" };
+  // Energy Suite sayaçları (LREAL) 32 biti aşabilir: taşma yalnızca iki değer de UDInt aralığındaysa düşünülür
+  if (prev < UDINT && UDINT + d <= limit) return { delta: UDINT + d, event: "wrap" };
   // Sayaç sıfırlandıysa yeni değer kadar tüketilmiştir; büyük bir değere geri düşüş (analizör değişimi) sayılmaz
   return value <= limit ? { delta: value, event: "reset" } : { delta: 0, event: "anomaly" };
 }

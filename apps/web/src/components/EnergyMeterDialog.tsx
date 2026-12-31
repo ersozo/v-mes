@@ -134,7 +134,7 @@ export function EnergyMeterDialog({ meter, site, meters, onClose, onDeleted }: {
             {(id) => (
               <Select id={id} value={form.layout} onChange={(e) => {
                 const layout = e.target.value as MeterLayout;
-                set({ layout, ...(layout === "energy_suite" && { energy_unit: form.energy_unit || "kWh", power_unit: form.power_unit || "kW" }) });
+                set({ layout, ...(layout === "energy_suite" && { energy_unit: form.energy_unit || "Wh", power_unit: form.power_unit || "W" }) });
               }}>
                 <option value="vmes">V-MES (DB_Energy)</option>
                 <option value="energy_suite">Siemens Energy Suite</option>

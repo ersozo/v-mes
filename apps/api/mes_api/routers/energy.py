@@ -173,8 +173,9 @@ def meter_state(is_active: bool, poll_ms: int, plc_online: bool | None, comm_ok:
 
 def _out(row: dict) -> dict:
     plc_online, comm_ok, now, raw = (row.pop(k) for k in ("plc_online", "comm_ok", "now_ts", "values_json"))
-    # Energy Suite: status hata bildirmiyorken ölçüm geçersizse gerilim ve frekans 0'dır (akış üreticisi, comm_ok)
-    off = row["layout"] == "energy_suite" and not row["error_code"] and not row["status_ok"]
+    # Energy Suite: status comm_ok'u bozmuyorken ölçüm geçersizse gerilim ve frekans 0'dır (akış üreticisi).
+    # 16#FFFF Siemens'in başlangıç değeridir; bazı PLC'lerde veri düzgünken de değişmez, hata sayılmaz
+    off = row["layout"] == "energy_suite" and row["error_code"] in (0, 0xFFFF) and row["status_ok"] in (None, row["error_code"])
     return {**row, "values": json.loads(raw) if raw else None,
             "state": meter_state(row["is_active"], row["poll_ms"], plc_online, comm_ok, row["last_seen_ts"], row["last_update_ts"], now, off)}
 

@@ -10,8 +10,8 @@ import { cn } from "./ui";
 
 const NAV = [
   { to: "/", label: "Canlı panel", icon: Monitor, need: null },
-  { to: "/energy", label: "Enerji", icon: Zap, need: null },
   { to: "/reports", label: "Raporlar", icon: BarChart3, need: null },
+  { to: "/energy", label: "Enerji", icon: Zap, need: null },
   { to: "/orders", label: "İş emirleri", icon: ClipboardList, need: null },
   { to: "/planning", label: "Vardiya planı", icon: CalendarRange, need: null },
   { to: "/operator", label: "Operatör ekranı", icon: Tablet, need: "operate" },

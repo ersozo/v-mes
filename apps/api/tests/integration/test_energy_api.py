@@ -189,9 +189,10 @@ def test_energy_suite_layout(client, admin, db):
         cur.execute("INSERT INTO dbo.energy_meter_status (meter_id, plc_online, comm_ok, error_code, last_seen_ts) VALUES (%s, 1, 0, 0, SYSUTCDATETIME())", (m["id"],))
         db.commit()
         assert client.get(url, headers=admin).json()["state"] == "off"
-        cur.execute("UPDATE dbo.energy_meter_status SET error_code = 32771 WHERE meter_id = %s", (m["id"],))
-        db.commit()
-        assert client.get(url, headers=admin).json()["state"] == "comm_error"
+        for code, state in ((0xFFFF, "off"), (0x8003, "comm_error")):
+            cur.execute("UPDATE dbo.energy_meter_status SET error_code = %s WHERE meter_id = %s", (code, m["id"]))
+            db.commit()
+            assert client.get(url, headers=admin).json()["state"] == state
     # V-MES düzenine dönünce Energy Suite alanları temizlenir
     v = client.patch(url, headers=admin, json={"layout": "vmes", "db_offset": 0}).json()
     assert v["layout"] == "vmes" and v["energy_unit"] is None and v["power_unit"] is None
